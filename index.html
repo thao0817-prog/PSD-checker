@@ -76,7 +76,7 @@
           <span>Ngưỡng khớp:</span>
           <select id="thresholdSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs">
             <option value="82" selected>82% (Tiêu chuẩn)</option>
-            <option value="75">75% (Nới lỏng hiệu ứng/bóng)</option>
+            <option value="74">74% (Nới lỏng hiệu ứng/bóng)</option>
             <option value="90">90% (Chặt chẽ)</option>
           </select>
         </div>
@@ -129,7 +129,7 @@
   </main>
 
 <script>
-  const SIG_SIZE = 32; // Kích thước lưới chuẩn hóa 32x32 để so khớp hình ảnh bất chấp độ phân giải
+  const SIG_SIZE = 32;
   let psdVisualNodes = [];
   let zipVisualItems = [];
   let scanResults = [];
@@ -139,16 +139,15 @@
     return String(str || '').replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
   }
 
-  // Cắt viền trong suốt (alpha > 10) để so sánh hình dáng thuần túy, không bị lệch do khoảng trống thừa
-  function getTrimmedBounds(canvas) {
-    const w = canvas.width;
-    const h = canvas.height;
+  // Cắt viền trong suốt để so sánh hình dáng thuần túy
+  function getTrimmedBounds(sourceCanvas) {
+    const w = sourceCanvas.width;
+    const h = sourceCanvas.height;
     if (!w || !h) return null;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
     const data = ctx.getImageData(0, 0, w, h).data;
 
     let minX = w, minY = h, maxX = -1, maxY = -1;
-    // Bước nhảy 1px (hoặc 2px nếu ảnh quá lớn > 1500px để tối ưu tốc độ)
     const step = (w * h > 2000000) ? 2 : 1;
 
     for (let y = 0; y < h; y += step) {
@@ -163,11 +162,13 @@
       }
     }
     if (maxX < minX || maxY < minY) return null;
+    const startX = Math.max(0, minX - step);
+    const startY = Math.max(0, minY - step);
     return {
-      x: Math.max(0, minX - step),
-      y: Math.max(0, minY - step),
-      w: Math.min(w - Math.max(0, minX - step), (maxX - minX) + step * 2 + 1),
-      h: Math.min(h - Math.max(0, minY - step), (maxY - minY) + step * 2 + 1)
+      x: startX,
+      y: startY,
+      w: Math.min(w - startX, (maxX - minX) + step * 2 + 1),
+      h: Math.min(h - startY, (maxY - minY) + step * 2 + 1)
     };
   }
 
@@ -176,7 +177,6 @@
     const trim = getTrimmedBounds(sourceCanvas);
     if (!trim || trim.w < 2 || trim.h < 2) return null;
 
-    // 1. Chữ ký 32x32 để tính toán độ giống
     const sigCanvas = document.createElement('canvas');
     sigCanvas.width = SIG_SIZE;
     sigCanvas.height = SIG_SIZE;
@@ -186,7 +186,6 @@
     sCtx.drawImage(sourceCanvas, trim.x, trim.y, trim.w, trim.h, 0, 0, SIG_SIZE, SIG_SIZE);
     const sigData = sCtx.getImageData(0, 0, SIG_SIZE, SIG_SIZE).data;
 
-    // 2. Thumbnail 72px giữ nguyên tỷ lệ khung hình để QA nhìn đối chiếu
     const maxThumb = 72;
     const scale = Math.min(maxThumb / trim.w, maxThumb / trim.h, 1);
     const tw = Math.max(1, Math.round(trim.w * scale));
@@ -194,8 +193,7 @@
     const thumbCanvas = document.createElement('canvas');
     thumbCanvas.width = tw;
     thumbCanvas.height = th;
-    const tCtx = thumbCanvas.getContext('2d');
-    tCtx.drawImage(sourceCanvas, trim.x, trim.y, trim.w, trim.h, 0, 0, tw, th);
+    thumbCanvas.getContext('2d').drawImage(sourceCanvas, trim.x, trim.y, trim.w, trim.h, 0, 0, tw, th);
 
     return {
       sig: sigData,
@@ -204,7 +202,7 @@
     };
   }
 
-  // Tính % giống nhau giữa 2 chữ ký hình ảnh (0 - 100%)
+  // Tính % giống nhau giữa 2 chữ ký hình ảnh
   function compareVisual(fpA, fpB) {
     const a = fpA.sig;
     const b = fpB.sig;
@@ -235,310 +233,7 @@
     const shapeSim = 1 - (alphaDiffSum / totalPixels);
     const colorSim = activePixels > 0 ? (1 - (colorDiffSum / activePixels)) : 0;
 
-    // Phạt nhẹ nếu tỷ lệ khung hình (ngang/dọc) quá khác biệt (VD: thanh ngang vs nút vuông)
     const ratioDiff = Math.max(fpA.aspect, fpB.aspect) / Math.max(0.01, Math.min(fpA.aspect, fpB.aspect));
     const ratioPenalty = ratioDiff > 2.2 ? 0.82 : (ratioDiff > 1.5 ? 0.93 : 1.0);
 
-    const rawScore = (shapeSim * 0.42 + colorSim * 0.58) * ratioPenalty * 100;
-    return Math.max(0, Math.min(100, Math.round(rawScore)));
-  }
-
-  // Duyệt cây PSD: Render từng Layer và từng Folder (Group) thành hình ảnh độc lập
-  function collectPsdVisuals(node, pathArr, psdFileName, outList) {
-    const label = (node.name || '').trim();
-    const curPath = label ? [...pathArr, label] : pathArr;
-
-    if (node.children && Array.isArray(node.children)) {
-      // Duyệt đệ quy tất cả con trước (kể cả folder con đang ẩn để bắt được trạng thái hover/pressed/disable)
-      node.children.forEach(child => collectPsdVisuals(child, curPath, psdFileName, outList));
-
-      if (label) {
-        // Gom các layer hiển thị trong folder này để tạo hình ảnh đại diện cho Folder
-        const visibleLeaves = [];
-        const gatherVisibleLeaves = (n) => {
-          if (n.hidden) return;
-          if (n.children) {
-            n.children.forEach(gatherVisibleLeaves);
-          } else if (n.canvas && n.width > 0 && n.height > 0) {
-            visibleLeaves.push(n);
-          }
-        };
-        node.children.forEach(gatherVisibleLeaves);
-
-        if (visibleLeaves.length > 0) {
-          let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
-          visibleLeaves.forEach(l => {
-            if (l.left < minL) minL = l.left;
-            if (l.top < minT) minT = l.top;
-            if (l.right > maxR) maxR = l.right;
-            if (l.bottom > maxB) maxB = l.bottom;
-          });
-
-          const gw = Math.round(maxR - minL);
-          const gh = Math.round(maxB - minT);
-          if (gw > 1 && gh > 1 && gw <= 6000 && gh <= 6000) {
-            const comp = document.createElement('canvas');
-            comp.width = gw;
-            comp.height = gh;
-            const ctx = comp.getContext('2d');
-            visibleLeaves.forEach(l => {
-              ctx.globalAlpha = typeof l.opacity === 'number' ? l.opacity : 1;
-              ctx.drawImage(l.canvas, l.left - minL, l.top - minT);
-            });
-            const fp = extractVisualFingerprint(comp);
-            if (fp) {
-              outList.push({
-                id: outList.length,
-                type: 'Folder',
-                path: curPath.join(' / '),
-                file: psdFileName,
-                fp
-              });
-            }
-          }
-        }
-      }
-    } else if (node.canvas && node.width > 0 && node.height > 0 && label) {
-      const fp = extractVisualFingerprint(node.canvas);
-      if (fp) {
-        outList.push({
-          id: outList.length,
-          type: 'Layer',
-          path: curPath.join(' / '),
-          file: psdFileName,
-          fp
-        });
-      }
-    }
-  }
-
-  // Giải phóng bộ nhớ canvas thô của ag-psd sau khi đã trích xuất xong fingerprint
-  function releasePsdCanvases(node) {
-    if (node.canvas) node.canvas = null;
-    if (node.children) node.children.forEach(releasePsdCanvases);
-  }
-
-  // 1. Nạp PSD
-  document.getElementById('psdInput').addEventListener('change', async (e) => {
-    const files = Array.from(e.target.files);
-    if (!files.length) return;
-    document.getElementById('psdTitle').innerText = `⏳ Đang render hình ảnh từ ${files.length} file PSD...`;
-    psdVisualNodes = [];
-
-    // Nhường 1 nhịp UI để hiện thông báo loading
-    await new Promise(r => setTimeout(r, 30));
-
-    for (const file of files) {
-      const buf = await file.arrayBuffer();
-      const psd = agPsd.readPsd(buf); // Render đầy đủ pixel data
-      collectPsdVisuals(psd, [], file.name, psdVisualNodes);
-      releasePsdCanvases(psd);
-    }
-
-    document.getElementById('psdDrop').classList.add('border-emerald-500');
-    document.getElementById('psdTitle').innerText = `✅ Đã quét xong ${psdVisualNodes.length} khối hình từ ${files.length} PSD`;
-    document.getElementById('toggleTreeBtn').innerText = `🖼️ Kho hình đã quét từ PSD (${psdVisualNodes.length})`;
-    renderPsdGallery();
-    if (zipVisualItems.length) runVisualScan();
-  });
-
-  // 2. Nạp ZIP
-  document.getElementById('zipInput').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    document.getElementById('zipTitle').innerText = `⏳ Đang giải nén & quét ảnh trong ${file.name}...`;
-    const zip = await JSZip.loadAsync(file);
-    zipVisualItems = [];
-
-    const tasks = [];
-    zip.forEach((relPath, entry) => {
-      if (!entry.dir && !relPath.startsWith('__MACOSX')) {
-        const name = relPath.split('/').pop();
-        if (!name || name.startsWith('.') || !/\.(png|jpg|jpeg|webp)$/i.test(name)) return;
-
-        tasks.push((async () => {
-          const blob = await entry.async('blob');
-          const bmp = await createImageBitmap(blob);
-          const c = document.createElement('canvas');
-          c.width = bmp.width;
-          c.height = bmp.height;
-          c.getContext('2d').drawImage(bmp, 0, 0);
-          bmp.close();
-
-          const fp = extractVisualFingerprint(c);
-          if (fp) {
-            zipVisualItems.push({ name, fp });
-          }
-        })());
-      }
-    });
-
-    await Promise.all(tasks);
-    zipVisualItems.sort((a, b) => a.name.localeCompare(b.name));
-    document.getElementById('zipDrop').classList.add('border-emerald-500');
-    document.getElementById('zipTitle').innerText = `✅ Đã quét ${zipVisualItems.length} hình ảnh từ ${file.name}`;
-    if (psdVisualNodes.length) runVisualScan();
-  });
-
-  // 3. Chạy so khớp hình ảnh thuần túy
-  function runVisualScan() {
-    if (!psdVisualNodes.length || !zipVisualItems.length) {
-      alert('Vui lòng nạp cả file PSD và file ZIP trước!');
-      return;
-    }
-
-    const skipDemo = document.getElementById('skipDemoChk').checked;
-    const passThreshold = parseInt(document.getElementById('thresholdSelect').value, 10);
-    const warnThreshold = Math.max(62, passThreshold - 14);
-
-    let ok = 0, warn = 0, err = 0, totalChecked = 0;
-    scanResults = [];
-
-    zipVisualItems.forEach(item => {
-      const isDemo = /^z\d+_/i.test(item.name);
-      if (skipDemo && isDemo) return;
-
-      totalChecked++;
-      let bestNode = null;
-      let bestScore = -1;
-
-      for (let i = 0; i < psdVisualNodes.length; i++) {
-        const score = compareVisual(item.fp, psdVisualNodes[i].fp);
-        if (score > bestScore) {
-          bestScore = score;
-          bestNode = psdVisualNodes[i];
-        }
-      }
-
-      if (bestNode && bestScore >= passThreshold) {
-        ok++;
-        scanResults.push({
-          zipItem: item,
-          status: 'OK',
-          score: bestScore,
-          matchedNode: bestNode,
-          note: `OK - Khớp hình ảnh trong PSD (${bestScore}% - ${bestNode.path})`
-        });
-      } else if (bestNode && bestScore >= warnThreshold) {
-        warn++;
-        scanResults.push({
-          zipItem: item,
-          status: 'WARN',
-          score: bestScore,
-          matchedNode: bestNode,
-          note: `Gần giống (${bestScore}%): "${bestNode.path}" - Cần check lại hiệu ứng/trạng thái`
-        });
-      } else {
-        err++;
-        scanResults.push({
-          zipItem: item,
-          status: 'MISSING',
-          score: Math.max(0, bestScore),
-          matchedNode: bestNode,
-          note: 'Không tìm thấy hình ảnh này trong PSD'
-        });
-      }
-    });
-
-    document.getElementById('statTotal').innerText = totalChecked;
-    document.getElementById('statOk').innerText = ok;
-    document.getElementById('statWarn').innerText = warn;
-    document.getElementById('statErr').innerText = err;
-    document.getElementById('copyBtn').disabled = false;
-    renderTable();
-  }
-
-  function renderTable() {
-    const filter = document.getElementById('filterSelect').value;
-    const tbody = document.getElementById('resultBody');
-    tbody.innerHTML = '';
-
-    const list = scanResults.filter(r => {
-      if (filter === 'ISSUE') return r.status === 'WARN' || r.status === 'MISSING';
-      if (filter === 'OK') return r.status === 'OK';
-      return true;
-    });
-
-    list.forEach((r, idx) => {
-      const realIdx = scanResults.indexOf(r);
-      let badge = '<span class="px-2 py-1 rounded bg-emerald-950 text-emerald-400 font-semibold">Khớp hình</span>';
-      let scoreColor = 'text-emerald-400';
-
-      if (r.status === 'WARN') {
-        badge = '<span class="px-2 py-1 rounded bg-amber-950 text-amber-400 font-semibold">Gần giống</span>';
-        scoreColor = 'text-amber-400';
-      } else if (r.status === 'MISSING') {
-        badge = '<span class="px-2 py-1 rounded bg-rose-950 text-rose-400 font-semibold">Thiếu trong PSD</span>';
-        scoreColor = 'text-rose-400';
-      }
-
-      const matchedThumb = r.matchedNode
-        ? `<img src="${r.matchedNode.fp.thumb}" class="w-11 h-11 object-contain checker-bg rounded border border-slate-700 shrink-0">`
-        : `<div class="w-11 h-11 rounded border border-slate-800 bg-slate-950 flex items-center justify-center text-slate-600 text-[10px]">Trống</div>`;
-
-      const matchedInfo = r.matchedNode
-        ? `<div class="font-medium text-slate-200 break-all">${escHtml(r.matchedNode.path)}</div>
-           <div class="text-[11px] text-slate-400">${r.matchedNode.type} • ${escHtml(r.matchedNode.file)}</div>`
-        : `<span class="text-slate-500">Không có hình tương ứng</span>`;
-
-      const tr = document.createElement('tr');
-      tr.className = 'hover:bg-slate-800/40';
-      tr.innerHTML = `
-        <td class="p-3 text-slate-500">${idx + 1}</td>
-        <td class="p-3">
-          <div class="flex items-center gap-3">
-            <img src="${r.zipItem.fp.thumb}" class="w-11 h-11 object-contain checker-bg rounded border border-slate-700 shrink-0">
-            <span class="font-medium text-slate-100 break-all">${escHtml(r.zipItem.name)}</span>
-          </div>
-        </td>
-        <td class="p-3 text-center font-bold ${scoreColor}">${r.score}%</td>
-        <td class="p-3 whitespace-nowrap">${badge}</td>
-        <td class="p-3">
-          <div class="flex items-center gap-3">
-            ${matchedThumb}
-            <div>${matchedInfo}</div>
-          </div>
-        </td>
-        <td class="p-3">
-          <input type="text" value="${escHtml(r.note)}" onchange="scanResults[${realIdx}].note = this.value"
-            class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-500">
-        </td>
-      `;
-      tbody.appendChild(tr);
-    });
-  }
-
-  function togglePsdDrawer() {
-    isDrawerOpen = !isDrawerOpen;
-    const mainCol = document.getElementById('mainTableCol');
-    const treeCol = document.getElementById('psdTreeCol');
-    if (isDrawerOpen) {
-      mainCol.classList.replace('lg:col-span-12', 'lg:col-span-8');
-      treeCol.classList.remove('hidden');
-    } else {
-      mainCol.classList.replace('lg:col-span-8', 'lg:col-span-12');
-      treeCol.classList.add('hidden');
-    }
-  }
-
-  function renderPsdGallery() {
-    const el = document.getElementById('psdGalleryList');
-    el.innerHTML = psdVisualNodes.map(n => `
-      <div class="bg-slate-950 border border-slate-800 rounded-lg p-2 flex flex-col items-center text-center gap-1.5">
-        <img src="${n.fp.thumb}" class="w-14 h-14 object-contain checker-bg rounded">
-        <div class="text-[11px] text-slate-300 line-clamp-2 break-all" title="${escHtml(n.path)}">${escHtml(n.path)}</div>
-        <span class="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400">${n.type}</span>
-      </div>
-    `).join('');
-  }
-
-  function copyForSheets() {
-    const header = "File Name\tĐộ giống\tStatus\tQA Note\n";
-    const rows = scanResults.map(r => `${r.zipItem.name}\t${r.score}%\t${r.status === 'OK' ? 'DONE' : 'Check PSD'}\t${r.note}`);
-    navigator.clipboard.writeText(header + rows.join('\n')).then(() => {
-      alert('✅ Đã copy kết quả! Mở Google Sheets và bấm Ctrl + V để dán.');
-    });
-  }
-</script>
-</body>
-</html>
+    const rawScore = (shapeSim * 0.42 + colorSim * 0.58) * ratioPenalty * 10
