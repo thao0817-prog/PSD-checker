@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>QA Art Tool - Visual PSD vs ZIP Checker</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/ag-psd@15.3.0/dist/bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ag-psd@31.0.2/dist/bundle.min.js"
+          onerror="this.onerror=null;this.src='https://unpkg.com/ag-psd@31.0.2/dist/bundle.min.js';"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <style>
     .checker-bg {
@@ -28,7 +29,7 @@
         <span>👁️ QA Art Tool: Visual PSD vs ZIP Checker</span>
         <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded">Chỉ quét hình ảnh • Bỏ qua tên & px</span>
       </h1>
-      <p class="text-xs text-slate-400">So khớp trực tiếp nội dung hình ảnh giữa Folder/Layer PSD và gói ZIP Asset</p>
+      <p class="text-xs text-slate-400">So khớp trực tiếp nội dung hình ảnh giữa Folder/Layer/Smart Object trong PSD và gói ZIP Asset</p>
     </div>
     <div class="flex flex-wrap gap-2">
       <button onclick="togglePsdDrawer()" id="toggleTreeBtn" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-sky-300 transition">
@@ -47,7 +48,7 @@
         <input type="file" id="psdInput" accept=".psd,.psb" multiple class="hidden">
         <div class="text-2xl mb-1">🎨</div>
         <div id="psdTitle" class="font-semibold text-slate-100">1. Chọn hoặc kéo thả file .PSD / .PSB</div>
-        <div id="psdSub" class="text-xs text-slate-400 mt-1">Tự động render hình ảnh của từng Folder & Layer (kể cả folder đang ẩn)</div>
+        <div id="psdSub" class="text-xs text-slate-400 mt-1">Quét cả Folder, Layer thường, Folder đang ẩn và Smart Object nhúng bên trong</div>
       </label>
 
       <label id="zipDrop" class="border-2 border-dashed border-slate-700 hover:border-sky-500 bg-slate-900/60 rounded-xl p-5 text-center cursor-pointer transition">
@@ -137,6 +138,25 @@
 
   function escHtml(str) {
     return String(str || '').replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
+  }
+
+  // Chuyển PixelData thô (từ useImageData: true) sang HTMLCanvasElement
+  function pixelDataToCanvas(pixelData) {
+    if (!pixelData || !pixelData.width || !pixelData.height || !pixelData.data) return null;
+    const expectedLen = pixelData.width * pixelData.height * 4;
+    const clamped = new Uint8ClampedArray(
+      pixelData.data.buffer,
+      pixelData.data.byteOffset,
+      pixelData.data.byteLength
+    );
+    if (clamped.length !== expectedLen) return null;
+
+    const c = document.createElement('canvas');
+    c.width = pixelData.width;
+    c.height = pixelData.height;
+    const ctx = c.getContext('2d');
+    ctx.putImageData(new ImageData(clamped, pixelData.width, pixelData.height), 0, 0);
+    return c;
   }
 
   // Cắt viền trong suốt để so sánh hình dáng thuần túy
@@ -236,4 +256,74 @@
     const ratioDiff = Math.max(fpA.aspect, fpB.aspect) / Math.max(0.01, Math.min(fpA.aspect, fpB.aspect));
     const ratioPenalty = ratioDiff > 2.2 ? 0.82 : (ratioDiff > 1.5 ? 0.93 : 1.0);
 
-    const rawScore = (shapeSim * 0.42 + colorSim * 0.58) * ratioPenalty * 10
+    const rawScore = (shapeSim * 0.42 + colorSim * 0.58) * ratioPenalty * 100;
+    return Math.max(0, Math.min(100, Math.round(rawScore)));
+  }
+
+  // Duyệt cây PSD: lấy canvas từ imageData hoặc canvas trực tiếp, hỗ trợ cả Folder & Layer
+  function collectPsdVisuals(node, pathArr, psdFileName, outList, stats) {
+    const label = (node.name || '').trim();
+    const curPath = label ? [...pathArr, label] : pathArr;
+
+    if (node.children && Array.isArray(node.children)) {
+      node.children.forEach(child => collectPsdVisuals(child, curPath, psdFileName, outList, stats));
+
+      if (label) {
+        const leaves = [];
+        const gatherLeaves = (n, ignoreHidden) => {
+          if (!ignoreHidden && n.hidden) return;
+          if (n.children && Array.isArray(n.children)) {
+            n.children.forEach(c => gatherLeaves(c, ignoreHidden));
+          } else {
+            const c = n._renderedCanvas;
+            if (c && c.width > 0 && c.height > 0) leaves.push({ node: n, canvas: c });
+          }
+        };
+
+        node.children.forEach(c => gatherLeaves(c, false));
+        if (leaves.length === 0) {
+          node.children.forEach(c => gatherLeaves(c, true));
+        }
+
+        if (leaves.length > 0) {
+          let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
+          leaves.forEach(({ node: l, canvas: c }) => {
+            const left = typeof l.left === 'number' ? l.left : 0;
+            const top = typeof l.top === 'number' ? l.top : 0;
+            const right = typeof l.right === 'number' ? l.right : (left + c.width);
+            const bottom = typeof l.bottom === 'number' ? l.bottom : (top + c.height);
+            if (left < minL) minL = left;
+            if (top < minT) minT = top;
+            if (right > maxR) maxR = right;
+            if (bottom > maxB) maxB = bottom;
+          });
+
+          const gw = Math.round(maxR - minL);
+          const gh = Math.round(maxB - minT);
+          if (gw > 1 && gh > 1 && gw <= 6000 && gh <= 6000) {
+            const comp = document.createElement('canvas');
+            comp.width = gw;
+            comp.height = gh;
+            const ctx = comp.getContext('2d');
+            leaves.forEach(({ node: l, canvas: c }) => {
+              const left = typeof l.left === 'number' ? l.left : 0;
+              const top = typeof l.top === 'number' ? l.top : 0;
+              ctx.globalAlpha = typeof l.opacity === 'number' ? l.opacity : 1;
+              ctx.drawImage(c, left - minL, top - minT);
+            });
+            const fp = extractVisualFingerprint(comp);
+            if (fp) {
+              outList.push({
+                id: outList.length,
+                type: 'Folder',
+                path: curPath.join(' / '),
+                file: psdFileName,
+                fp
+              });
+            }
+          }
+        }
+      }
+    } else {
+      stats.totalLayers++;
+      const c = node.
