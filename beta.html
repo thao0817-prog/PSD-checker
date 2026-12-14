@@ -237,25 +237,37 @@
       <!-- Bảng điều khiển Font Base & OCR -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-          <div class="lg:col-span-6 space-y-1.5">
+          <div class="lg:col-span-4 space-y-1.5">
             <label class="block text-xs font-semibold text-sky-300">
-              Font Base hợp lệ của dự án <span class="text-slate-400 font-normal">(phân cách bằng dấu phẩy, khớp theo tên hoặc tiền tố)</span>
+              Font Base hợp lệ của dự án <span class="text-slate-400 font-normal">(phân cách dấu phẩy)</span>
             </label>
-            <input type="text" id="fontBaseInput" oninput="onFontBaseChange()" placeholder="VD: Roboto, Montserrat, UTM, SVN-Gilroy, NotoSans" class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none">
+            <input type="text" id="fontBaseInput" oninput="onFontBaseChange()" placeholder="VD: Roboto, Montserrat, UTM, Righteous" class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none">
           </div>
 
-          <div class="lg:col-span-6 flex flex-wrap items-center justify-between lg:justify-end gap-2">
-            <select id="ocrLangSelect" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200" title="Ngôn ngữ nhận diện chữ trên layer ảnh">
-              <option value="eng" selected>OCR: Tiếng Anh + Số (Nhanh)</option>
-              <option value="vie+eng">OCR: Tiếng Việt + Anh</option>
+          <div class="lg:col-span-3 space-y-1.5">
+            <label class="block text-xs font-semibold text-slate-300">
+              Bỏ qua Folder/Layer khi OCR <span class="text-slate-500 font-normal">(tùy chọn)</span>
+            </label>
+            <input type="text" id="ocrIgnoreInput" oninput="onOcrIgnoreChange()" placeholder="VD: bg, char, fx, glow, shadow" class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none">
+          </div>
+
+          <div class="lg:col-span-5 flex flex-wrap items-center justify-between lg:justify-end gap-2">
+            <select id="ocrStrictSelect" onchange="reEvaluateAllOcrResults()" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200" title="Độ gắt lọc kết quả OCR để tránh nhận nhầm hình vẽ/nhân vật/nút trơn thành chữ">
+              <option value="strict" selected>Lọc OCR: Chặt (Ít nhầm hình)</option>
+              <option value="medium">Lọc OCR: Vừa</option>
+              <option value="loose">Lọc OCR: Thoáng</option>
             </select>
-            <button id="runOcrBtn" onclick="runTextOcrScan()" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition">
+            <select id="ocrLangSelect" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200" title="Ngôn ngữ nhận diện chữ trên layer ảnh">
+              <option value="eng" selected>OCR: Anh + Số</option>
+              <option value="vie+eng">OCR: Việt + Anh</option>
+            </select>
+            <button id="runOcrBtn" onclick="runTextOcrScan()" class="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition">
               🔍 Quét OCR tìm Text bị Merge
             </button>
             <button id="stopOcrBtn" onclick="stopTextOcrScan()" class="hidden px-3 py-2 bg-rose-700 hover:bg-rose-600 rounded-lg text-xs font-semibold text-white transition">
-              ⏹️ Dừng OCR
+              ⏹️ Dừng
             </button>
-            <button id="copyArtistBtn" onclick="copyTextIssuesForArtist()" disabled class="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition" title="Copy danh sách tất cả layer bị merge chữ hoặc sai font để gửi Artist sửa">
+            <button id="copyArtistBtn" onclick="copyTextIssuesForArtist()" disabled class="px-3 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition" title="Copy danh sách tất cả layer bị merge chữ hoặc sai font để gửi Artist sửa">
               📋 Copy DS lỗi báo Artist
             </button>
           </div>
@@ -384,12 +396,17 @@
   let ocrRunning = false;
   let ocrAbort = false;
 
-  // Khôi phục danh sách Font Base đã lưu
+  // Khôi phục danh sách Font Base & từ khóa bỏ qua OCR đã lưu
   (function initFontBaseStorage() {
     const saved = localStorage.getItem('qa_psd_font_bases');
     if (saved !== null) {
       const el = document.getElementById('fontBaseInput');
       if (el) el.value = saved;
+    }
+    const savedIgnore = localStorage.getItem('qa_psd_ocr_ignore');
+    if (savedIgnore !== null) {
+      const el2 = document.getElementById('ocrIgnoreInput');
+      if (el2) el2.value = savedIgnore;
     }
   })();
 
@@ -1734,6 +1751,34 @@
     renderTextTab();
   }
 
+  function getOcrIgnoreTokens() {
+    const raw = (document.getElementById('ocrIgnoreInput')?.value || '').trim();
+    if (!raw) return [];
+    return raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  }
+
+  function isPathIgnoredForOcr(pathStr, ignoreTokens) {
+    if (!ignoreTokens.length) return false;
+    const segments = String(pathStr || '').toLowerCase().split(/\s*\/\s*/);
+    return ignoreTokens.some(tok => segments.some(seg => seg === tok || seg.startsWith(tok + ' ') || seg.startsWith(tok + '_') || seg.includes(tok)));
+  }
+
+  function onOcrIgnoreChange() {
+    const val = document.getElementById('ocrIgnoreInput').value;
+    localStorage.setItem('qa_psd_ocr_ignore', val);
+    renderTextTab();
+  }
+
+  function reEvaluateAllOcrResults() {
+    const strictness = document.getElementById('ocrStrictSelect')?.value || 'strict';
+    for (const p of psdPixelLayers) {
+      if (p.ocrResult && !p.ocrResult.skipReason) {
+        p.ocrResult.isMergedText = checkMergedTextStrictness(p.ocrResult, p.nameSuspect, strictness);
+      }
+    }
+    renderTextTab();
+  }
+
   function setFontFilter(fontName) {
     selectedFontFilter = selectedFontFilter === fontName ? '' : fontName;
     renderTextTab();
@@ -1977,7 +2022,7 @@
         : (it.ocrResult
             ? (it.ocrResult.isMergedText
                 ? `<div class="text-amber-300 font-medium break-words">OCR: "${escHtml(it.ocrResult.text)}"</div><div class="text-[10px] text-slate-500">Độ tin cậy OCR: ${Math.round(it.ocrResult.confidence)}%</div>`
-                : `<span class="text-slate-500 italic">OCR: Không phát hiện chữ rõ ràng</span>`)
+                : `<span class="text-slate-500 italic">${it.ocrResult.skipReason ? escHtml(it.ocrResult.skipReason) : 'OCR: Không phát hiện chữ rõ ràng'}</span>`)
             : `<span class="text-slate-500 italic">Chưa quét OCR</span>`);
 
       const fontHtml = r.kind === 'TEXT'
@@ -1989,7 +2034,9 @@
              }).join('') : '<span class="text-amber-400">[Không rõ font]</span>'}</div>
              ${it.sizes.length ? `<div class="text-[11px] text-slate-400">Size: ${it.sizes.join(', ')} px</div>` : ''}
            </div>`
-        : `<span class="text-rose-300/80 text-[11px]">Mất Font Base (đã thành pixel)</span>`;
+        : (r.status.code === 'MERGED'
+            ? `<span class="text-rose-300/80 text-[11px]">Mất Font Base (đã thành pixel)</span>`
+            : `<span class="text-slate-600 text-[11px]">—</span>`);
 
       let statusBadge = '';
       if (r.status.code === 'OK_TEXT') {
@@ -2060,15 +2107,17 @@
     document.getElementById('compareModal').classList.remove('hidden');
   }
 
-  // Tiền xử lý ảnh 2 chế độ (thường + đảo màu) để bắt cả chữ rasterize lẫn chữ trắng bị merge dính vào nền nút tối
+  // Tiền xử lý ảnh 2 chế độ + kiểm tra đặc trưng hình học để loại bỏ hình khối/nút trơn/glow không chứa nét chữ
   function prepareOcrCanvasesFromSrc(dataUrl) {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
         const scale = img.height < 64 ? Math.min(3, Math.ceil(64 / img.height)) : 1;
         const pad = 20;
-        const w = img.width * scale + pad * 2;
-        const h = img.height * scale + pad * 2;
+        const cw = img.width * scale;
+        const ch = img.height * scale;
+        const w = cw + pad * 2;
+        const h = ch + pad * 2;
 
         const rawCanvas = document.createElement('canvas');
         rawCanvas.width = w;
@@ -2076,12 +2125,15 @@
         const rCtx = rawCanvas.getContext('2d', { willReadFrequently: true });
         rCtx.imageSmoothingEnabled = true;
         rCtx.imageSmoothingQuality = 'high';
-        rCtx.drawImage(img, pad, pad, img.width * scale, img.height * scale);
+        rCtx.drawImage(img, pad, pad, cw, ch);
 
         const srcData = rCtx.getImageData(0, 0, w, h).data;
         let opaquePixels = 0;
+        let hardAlphaPixels = 0;
+        let softAlphaPixels = 0;
         let lumSum = 0;
-        const totalContentPx = (img.width * scale) * (img.height * scale);
+        let internalSharpEdges = 0;
+        const totalContentPx = cw * ch;
 
         const normalCanvas = document.createElement('canvas');
         normalCanvas.width = w;
@@ -2095,51 +2147,167 @@
         const iCtx = invertedCanvas.getContext('2d');
         const iImg = iCtx.createImageData(w, h);
 
-        for (let i = 0; i < srcData.length; i += 4) {
-          const a = srcData[i + 3] / 255;
+        const lumArr = new Float32Array(w * h);
+        const alphaArr = new Uint8Array(w * h);
+
+        for (let idx = 0, i = 0; i < srcData.length; i += 4, idx++) {
+          const aByte = srcData[i + 3];
+          const a = aByte / 255;
           const lum = 0.299 * srcData[i] + 0.587 * srcData[i + 1] + 0.114 * srcData[i + 2];
-          if (srcData[i + 3] > 80) {
+          lumArr[idx] = lum;
+          alphaArr[idx] = aByte;
+
+          if (aByte > 20) softAlphaPixels++;
+          if (aByte > 80) {
             opaquePixels++;
             lumSum += lum;
           }
+          if (aByte > 180) hardAlphaPixels++;
 
-          // Normal grayscale trên nền trắng
           const gNorm = Math.round(lum * a + 255 * (1 - a));
           nImg.data[i] = gNorm; nImg.data[i + 1] = gNorm; nImg.data[i + 2] = gNorm; nImg.data[i + 3] = 255;
 
-          // Inverted grayscale trên nền trắng (biến chữ trắng trên nền tối thành chữ đen trên nền trắng)
           const gInv = Math.round((255 - lum) * a + 255 * (1 - a));
           iImg.data[i] = gInv; iImg.data[i + 1] = gInv; iImg.data[i + 2] = gInv; iImg.data[i + 3] = 255;
+        }
+
+        // Đếm các cạnh tương phản sắc nét NẰM BÊN TRONG vùng đục (dấu hiệu có chữ/chi tiết vẽ đè lên nền)
+        for (let y = pad; y < pad + ch - 1; y++) {
+          const row = y * w;
+          for (let x = pad; x < pad + cw - 1; x++) {
+            const p = row + x;
+            if (alphaArr[p] > 120) {
+              if (alphaArr[p + 1] > 120 && Math.abs(lumArr[p] - lumArr[p + 1]) > 32) internalSharpEdges++;
+              if (alphaArr[p + w] > 120 && Math.abs(lumArr[p] - lumArr[p + w]) > 32) internalSharpEdges++;
+            }
+          }
         }
 
         nCtx.putImageData(nImg, 0, 0);
         iCtx.putImageData(iImg, 0, 0);
 
         const avgLum = opaquePixels > 0 ? (lumSum / opaquePixels) : 0;
-        const hasOpaqueBg = totalContentPx > 0 && (opaquePixels / totalContentPx) > 0.45;
+        const opaqueRatio = totalContentPx > 0 ? (opaquePixels / totalContentPx) : 0;
+        const internalEdgeDensity = opaquePixels > 0 ? (internalSharpEdges / opaquePixels) : 0;
+        const hardAlphaRatio = softAlphaPixels > 0 ? (hardAlphaPixels / softAlphaPixels) : 0;
 
-        // Ưu tiên pass phù hợp nhất trước
+        let skipReason = '';
+        if (opaqueRatio > 0.65 && internalEdgeDensity < 0.015) {
+          skipReason = 'Hình khối/nút trơn (không thấy nét chữ bên trong)';
+        } else if (hardAlphaRatio < 0.14) {
+          skipReason = 'Hiệu ứng mờ / glow (không có nét chữ sắc)';
+        }
+
         const primary = avgLum > 128 ? invertedCanvas : normalCanvas;
         const secondary = avgLum > 128 ? normalCanvas : invertedCanvas;
 
-        resolve({ primary, secondary, shouldTrySecondary: hasOpaqueBg || avgLum > 95 });
+        resolve({
+          primary,
+          secondary,
+          shouldTrySecondary: opaqueRatio > 0.45 || avgLum > 95,
+          skipReason
+        });
       };
       img.onerror = () => resolve(null);
       img.src = dataUrl;
     });
   }
 
-  function evaluateOcrCandidate(ret, nameSuspect) {
+  function parseTsvWords(tsvStr) {
+    if (!tsvStr) return [];
+    const lines = String(tsvStr).split(/\r?\n/);
+    const words = [];
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].split('\t');
+      if (cols.length >= 12 && cols[0] === '5') {
+        const text = (cols[11] || '').trim();
+        const conf = parseFloat(cols[10]);
+        if (text && !Number.isNaN(conf) && conf >= 0) {
+          words.push({
+            text,
+            conf,
+            w: parseInt(cols[8], 10) || 0,
+            h: parseInt(cols[9], 10) || 0
+          });
+        }
+      }
+    }
+    return words;
+  }
+
+  const UI_2CHAR_WHITELIST = new Set(['OK', 'GO', 'VS', 'HP', 'MP', 'LV', 'XP', 'ON', 'NO', 'EN', 'VN']);
+
+  function checkMergedTextStrictness(ocrData, nameSuspect, strictness) {
+    const words = ocrData.words || [];
+    const cleanText = ocrData.text || '';
+    const alnumCharRe = /[a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF]/g;
+    const totalNonSpace = cleanText.replace(/\s+/g, '').length;
+    if (!totalNonSpace) return false;
+
+    const totalAlnum = (cleanText.match(alnumCharRe) || []).length;
+    const cleanRatio = totalAlnum / totalNonSpace;
+
+    if (strictness === 'loose') {
+      const minConf = nameSuspect ? 34 : 48;
+      return totalAlnum >= 2 && cleanRatio >= 0.5 && ocrData.confidence >= minConf;
+    }
+
+    if (strictness === 'medium') {
+      const minWordConf = nameSuspect ? 42 : 60;
+      const validWords = words.length
+        ? words.filter(w => w.conf >= minWordConf && (w.text.match(alnumCharRe) || []).length >= 2)
+        : (ocrData.confidence >= minWordConf ? [{ text: cleanText, conf: ocrData.confidence }] : []);
+      return cleanRatio >= 0.65 && validWords.length > 0 && totalAlnum >= 2;
+    }
+
+    // Strict mode (Mặc định): lọc mạnh các từ 1-2 ký tự rác từ nhân vật/mây/hình vẽ
+    if (cleanRatio < 0.78) return false;
+    const wordMinConf = nameSuspect ? 48 : 70;
+    const sourceWords = words.length
+      ? words
+      : cleanText.split(/\s+/).map(t => ({ text: t, conf: ocrData.confidence }));
+
+    const cleanWords = [];
+    for (const w of sourceWords) {
+      const alnumOnly = (w.text.match(alnumCharRe) || []).join('');
+      if (alnumOnly.length >= 2 && w.conf >= wordMinConf) {
+        cleanWords.push({ raw: w.text, alnum: alnumOnly, conf: w.conf });
+      }
+    }
+    if (!cleanWords.length) return false;
+
+    // 1. Có ít nhất 1 từ >= 3 ký tự chữ/số rõ ràng với độ tin cậy cao
+    const hasStrongLongWord = cleanWords.some(w => w.alnum.length >= 3 && w.conf >= (nameSuspect ? 55 : 74));
+    if (hasStrongLongWord) return true;
+
+    // 2. Hoặc có >= 2 từ sạch trở lên (VD: "Lv 10", "To Go")
+    if (cleanWords.length >= 2) {
+      const avgConf = cleanWords.reduce((s, w) => s + w.conf, 0) / cleanWords.length;
+      if (avgConf >= 72) return true;
+    }
+
+    // 3. Hoặc là số >= 2 chữ số (VD: "100", "99") với độ tin cậy cao
+    if (cleanWords.some(w => /^\d{2,}$/.test(w.alnum) && w.conf >= 76)) return true;
+
+    // 4. Hoặc từ khóa UI 2 chữ in hoa chính xác (OK, GO, VS, HP, LV...)
+    if (cleanWords.some(w => UI_2CHAR_WHITELIST.has(w.alnum) && w.conf >= 82)) return true;
+
+    return false;
+  }
+
+  function evaluateOcrCandidate(ret, nameSuspect, strictness) {
     const cleanText = String(ret?.data?.text || '').replace(/\s+/g, ' ').trim();
     const conf = Number(ret?.data?.confidence || 0);
-    // Yêu cầu có ít nhất 1 từ gồm >= 2 ký tự chữ/số (tránh nhiễu kiểu "| - .")
-    const hasWord = /[a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF]{2,}/.test(cleanText);
-    const minConf = nameSuspect ? 36 : 52;
-    return {
+    const words = parseTsvWords(ret?.data?.tsv);
+    const data = {
       text: cleanText,
       confidence: conf,
-      isMergedText: hasWord && conf >= minConf
+      words,
+      skipReason: '',
+      isMergedText: false
     };
+    data.isMergedText = checkMergedTextStrictness(data, nameSuspect, strictness);
+    return data;
   }
 
   async function runTextOcrScan() {
@@ -2154,13 +2322,19 @@
     }
 
     const includeHidden = document.getElementById('includeHiddenTextChk').checked;
-    const targets = psdPixelLayers.filter(p => (includeHidden || !p.hidden) && !p.dismissed);
+    const ignoreTokens = getOcrIgnoreTokens();
+    const targets = psdPixelLayers.filter(p =>
+      (includeHidden || !p.hidden) &&
+      !p.dismissed &&
+      (p.nameSuspect || !isPathIgnoredForOcr(p.path, ignoreTokens))
+    );
     if (!targets.length) {
-      alert('Không có Pixel Layer nào phù hợp để quét OCR.');
+      alert('Không có Pixel Layer nào phù hợp để quét OCR (hoặc đều bị lọc bỏ qua).');
       return;
     }
 
     const lang = document.getElementById('ocrLangSelect').value || 'eng';
+    const strictness = document.getElementById('ocrStrictSelect')?.value || 'strict';
     ocrRunning = true;
     ocrAbort = false;
     document.getElementById('runOcrBtn').disabled = true;
@@ -2179,17 +2353,21 @@
 
         const prepped = await prepareOcrCanvasesFromSrc(p.ocrSrc);
         if (prepped) {
-          const ret1 = await worker.recognize(prepped.primary);
-          let best = evaluateOcrCandidate(ret1, p.nameSuspect);
+          if (prepped.skipReason && !p.nameSuspect) {
+            p.ocrResult = { text: '', confidence: 0, words: [], skipReason: prepped.skipReason, isMergedText: false };
+          } else {
+            const ret1 = await worker.recognize(prepped.primary, {}, { tsv: true });
+            let best = evaluateOcrCandidate(ret1, p.nameSuspect, strictness);
 
-          if (!best.isMergedText && prepped.shouldTrySecondary && !ocrAbort) {
-            const ret2 = await worker.recognize(prepped.secondary);
-            const cand2 = evaluateOcrCandidate(ret2, p.nameSuspect);
-            if (cand2.isMergedText || cand2.confidence > best.confidence) {
-              best = cand2;
+            if (!best.isMergedText && prepped.shouldTrySecondary && !ocrAbort) {
+              const ret2 = await worker.recognize(prepped.secondary, {}, { tsv: true });
+              const cand2 = evaluateOcrCandidate(ret2, p.nameSuspect, strictness);
+              if (cand2.isMergedText || cand2.confidence > best.confidence) {
+                best = cand2;
+              }
             }
+            p.ocrResult = best;
           }
-          p.ocrResult = best;
         }
 
         if ((i + 1) % 3 === 0 || i === targets.length - 1) {
