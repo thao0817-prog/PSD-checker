@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QA Art Tool - PSD vs ZIP Asset Checker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Thư viện đọc PSD & ZIP trực tiếp trên trình duyệt -->
+  <script src="https://cdn.jsdelivr.net/npm/ag-psd@15.3.0/dist/bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-200 min-h-screen font-sans">
+
+  <!-- Header -->
+  <header class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex flex-wrap justify-between items-center gap-4">
+    <div>
+      <h1 class="text-lg font-bold text-sky-400 flex items-center gap-2">
+        <span>🔍 QA Art Tool: PSD vs ZIP Asset Checker</span>
+      </h1>
+      <p class="text-xs text-slate-400">Đối chiếu file PSD/PSB với gói ZIP Asset xuất ra & xuất kết quả cho Contract Sheet</p>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="openSheetModal()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-slate-200 transition">
+        📋 Dán Contract Sheet (Tùy chọn)
+      </button>
+      <button id="copyBtn" onclick="copyForSheets()" disabled class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition">
+        📄 Copy kết quả dán vào Google Sheets
+      </button>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-6 space-y-6">
+    <!-- Khu vực nạp file -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <!-- Nạp PSD -->
+      <label id="psdDrop" class="border-2 border-dashed border-slate-700 hover:border-sky-500 bg-slate-900/60 rounded-xl p-6 text-center cursor-pointer transition">
+        <input type="file" id="psdInput" accept=".psd,.psb" multiple class="hidden">
+        <div class="text-2xl mb-2">🎨</div>
+        <div id="psdTitle" class="font-semibold text-slate-100">1. Chọn hoặc kéo thả file .PSD / .PSB</div>
+        <div id="psdSub" class="text-xs text-slate-400 mt-1">Có thể chọn nhiều file PSD cùng lúc</div>
+      </label>
+
+      <!-- Nạp ZIP -->
+      <label id="zipDrop" class="border-2 border-dashed border-slate-700 hover:border-sky-500 bg-slate-900/60 rounded-xl p-6 text-center cursor-pointer transition">
+        <input type="file" id="zipInput" accept=".zip" class="hidden">
+        <div class="text-2xl mb-2">📦</div>
+        <div id="zipTitle" class="font-semibold text-slate-100">2. Chọn hoặc kéo thả file .ZIP Asset</div>
+        <div id="zipSub" class="text-xs text-slate-400 mt-1">Tự động lọc file rác hệ thống và nhận diện ảnh Demo (z...)</div>
+      </label>
+    </div>
+
+    <!-- Thanh thống kê & Nút chạy -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex flex-wrap gap-6 text-sm">
+        <div>Tổng asset ZIP: <span id="statTotal" class="font-bold text-white">0</span></div>
+        <div>Khớp 100% PSD: <span id="statOk" class="font-bold text-emerald-400">0</span></div>
+        <div>Lệch tên / Prefix: <span id="statWarn" class="font-bold text-amber-400">0</span></div>
+        <div>Thiếu trong PSD: <span id="statErr" class="font-bold text-rose-400">0</span></div>
+        <div>Ảnh Demo (bỏ qua): <span id="statDemo" class="font-bold text-slate-400">0</span></div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <select id="filterSelect" onchange="renderTable()" class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200">
+          <option value="ALL">Hiển thị: Tất cả</option>
+          <option value="ISSUE">Chỉ hiện lỗi (Thiếu + Lệch tên)</option>
+          <option value="OK">Chỉ hiện Khớp 100%</option>
+        </select>
+        <button id="runBtn" onclick="runAudit()" class="px-5 py-2 bg-sky-600 hover:bg-sky-500 rounded-lg text-xs font-bold text-white transition">
+          ▶ Chạy đối chiếu
+        </button>
+      </div>
+    </div>
+
+    <!-- Bảng kết quả -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="bg-slate-800/80 text-slate-300 border-b border-slate-700">
+              <th class="p-3 w-12">STT</th>
+              <th class="p-3">Tên file trong ZIP</th>
+              <th class="p-3">Kích thước (px)</th>
+              <th class="p-3">Trạng thái PSD</th>
+              <th class="p-3">Layer khớp trong PSD</th>
+              <th class="p-3">Ghi chú QA (Có thể sửa trực tiếp)</th>
+            </tr>
+          </thead>
+          <tbody id="resultBody" class="divide-y divide-slate-800">
+            <tr>
+              <td colspan="6" class="p-10 text-center text-slate-500">
+                Hãy nạp file <b>.PSD</b> và file <b>.ZIP</b> ở trên, sau đó bấm <b>Chạy đối chiếu</b>.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- Modal dán dữ liệu từ Google Sheets -->
+  <div id="sheetModal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-lg w-full p-5 space-y-4">
+      <h3 class="font-bold text-sky-400 text-sm">Dán danh sách từ Contract Sheet (Tùy chọn)</h3>
+      <p class="text-xs text-slate-400">Bôi đen các dòng trong Google Sheets, bấm Ctrl+C rồi dán vào đây để kiểm tra thêm file nào có trên Contract mà thiếu trong ZIP.</p>
+      <textarea id="sheetPasteArea" rows="6" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-xs text-slate-200" placeholder="Dán dữ liệu từ Google Sheets vào đây..."></textarea>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeSheetModal()" class="px-3 py-1.5 bg-slate-800 rounded-lg text-xs">Đóng</button>
+        <button onclick="parseSheetData()" class="px-4 py-1.5 bg-sky-600 rounded-lg text-xs font-semibold text-white">Lưu danh sách Contract</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  let psdLayers = [];
+  let zipItems = [];
+  let contractNames = [];
+  let auditResults = [];
+
+  // Đọc PSD
+  document.getElementById('psdInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files);
+    if (!files.length) return;
+    document.getElementById('psdTitle').innerText = `⏳ Đang phân tích ${files.length} file PSD...`;
+    psdLayers = [];
+
+    for (const file of files) {
+      const buffer = await file.arrayBuffer();
+      const psd = agPsd.readPsd(buffer, { skipLayerImageData: true, skipCompositeImageData: true });
+      const traverse = (node, path = '') => {
+        if (node.name) {
+          const w = (node.right || 0) - (node.left || 0);
+          const h = (node.bottom || 0) - (node.top || 0);
+          psdLayers.push({
+            name: node.name.trim(),
+            file: file.name,
+            size: (w > 0 && h > 0) ? `${w} x ${h}` : ''
+          });
+        }
+        if (node.children) node.children.forEach(c => traverse(c));
+      };
+      traverse(psd);
+    }
+
+    document.getElementById('psdDrop').classList.add('border-emerald-500');
+    document.getElementById('psdTitle').innerText = `✅ Đã nạp ${files.length} file PSD (${psdLayers.length} layers)`;
+  });
+
+  // Đọc ZIP & đo kích thước ảnh thật
+  document.getElementById('zipInput').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    document.getElementById('zipTitle').innerText = `⏳ Đang giải nén ${file.name}...`;
+    const zip = await JSZip.loadAsync(file);
+    zipItems = [];
+
+    const tasks = [];
+    zip.forEach((relPath, entry) => {
+      if (!entry.dir && !relPath.startsWith('__MACOSX')) {
+        const name = relPath.split('/').pop();
+        if (!name || name.startsWith('.')) return;
+        tasks.push((async () => {
+          let dim = '—';
+          if (/\.(png|jpg|jpeg|webp)$/i.test(name)) {
+            try {
+              const blob = await entry.async('blob');
+              const bmp = await createImageBitmap(blob);
+              dim = `${bmp.width} x ${bmp.height}`;
+              bmp.close();
+            } catch (_) {}
+          }
+          zipItems.push({ name, dim });
+        })());
+      }
+    });
+
+    await Promise.all(tasks);
+    zipItems.sort((a, b) => a.name.localeCompare(b.name));
+    document.getElementById('zipDrop').classList.add('border-emerald-500');
+    document.getElementById('zipTitle').innerText = `✅ Đã nạp ${file.name} (${zipItems.length} files)`;
+  });
+
+  function normalize(str) {
+    return str.toLowerCase()
+      .replace(/\.(png|jpg|jpeg|webp)$/i, '')
+      .replace(/^z?\d+_/, '')
+      .replace(/[^a-z0-9]/g, '');
+  }
+
+  function runAudit() {
+    if (!psdLayers.length || !zipItems.length) {
+      alert('Vui lòng nạp cả file PSD và file ZIP trước khi chạy!');
+      return;
+    }
+
+    let ok = 0, warn = 0, err = 0, demo = 0;
+    auditResults = [];
+
+    zipItems.forEach((item) => {
+      const isDemo = /^z\d+_/i.test(item.name);
+      const noExt = item.name.replace(/\.(png|jpg|jpeg|webp)$/i, '');
+      const norm = normalize(item.name);
+
+      if (isDemo) {
+        demo++;
+        auditResults.push({
+          name: item.name, dim: item.dim, status: 'DEMO',
+          matchedLayer: '—', note: 'Ảnh demo tổng thể (bỏ qua check layer)'
+        });
+        return;
+      }
+
+      const exact = psdLayers.find(l => l.name === item.name || l.name === noExt);
+      const fuzzy = !exact ? psdLayers.find(l => normalize(l.name) === norm) : null;
+
+      if (exact) {
+        ok++;
+        auditResults.push({
+          name: item.name, dim: item.dim, status: 'OK',
+          matchedLayer: `${exact.name} (${exact.file})`,
+          note: 'OK - Đã có trong PSD'
+        });
+      } else if (fuzzy) {
+        warn++;
+        auditResults.push({
+          name: item.name, dim: item.dim, status: 'WARN',
+          matchedLayer: `${fuzzy.name} (${fuzzy.file})`,
+          note: `Lệch tên layer trong PSD: "${fuzzy.name}"`
+        });
+      } else {
+        err++;
+        auditResults.push({
+          name: item.name, dim: item.dim, status: 'MISSING',
+          matchedLayer: 'Không tìm thấy',
+          note: 'Thiếu layer trong PSD (cần check lại source)'
+        });
+      }
+    });
+
+    // Kiểm tra thêm nếu có dán Contract Sheet
+    contractNames.forEach(cName => {
+      const existsInZip = zipItems.some(z => z.name.toLowerCase() === cName.toLowerCase());
+      if (!existsInZip) {
+        err++;
+        auditResults.push({
+          name: cName, dim: '—', status: 'MISSING_ZIP',
+          matchedLayer: '—',
+          note: 'Có trong Contract Sheet nhưng thiếu trong file ZIP'
+        });
+      }
+    });
+
+    document.getElementById('statTotal').innerText = zipItems.length;
+    document.getElementById('statOk').innerText = ok;
+    document.getElementById('statWarn').innerText = warn;
+    document.getElementById('statErr').innerText = err;
+    document.getElementById('statDemo').innerText = demo;
+    document.getElementById('copyBtn').disabled = false;
+    renderTable();
+  }
+
+  function renderTable() {
+    const filter = document.getElementById('filterSelect').value;
+    const tbody = document.getElementById('resultBody');
+    tbody.innerHTML = '';
+
+    const filtered = auditResults.filter(r => {
+      if (filter === 'ISSUE') return r.status === 'WARN' || r.status === 'MISSING' || r.status === 'MISSING_ZIP';
+      if (filter === 'OK') return r.status === 'OK';
+      return true;
+    });
+
+    filtered.forEach((r, i) => {
+      let badge = '<span class="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 font-semibold">Khớp 100%</span>';
+      if (r.status === 'WARN') badge = '<span class="px-2 py-0.5 rounded bg-amber-950 text-amber-400 font-semibold">Lệch tên</span>';
+      if (r.status === 'MISSING') badge = '<span class="px-2 py-0.5 rounded bg-rose-950 text-rose-400 font-semibold">Thiếu PSD</span>';
+      if (r.status === 'MISSING_ZIP') badge = '<span class="px-2 py-0.5 rounded bg-purple-950 text-purple-300 font-semibold">Thiếu ZIP</span>';
+      if (r.status === 'DEMO') badge = '<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">DEMO</span>';
+
+      const realIdx = auditResults.indexOf(r);
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-slate-800/40';
+      tr.innerHTML = `
+        <td class="p-3 text-slate-500">${i + 1}</td>
+        <td class="p-3 font-medium text-slate-100">${r.name}</td>
+        <td class="p-3 text-slate-400">${r.dim}</td>
+        <td class="p-3">${badge}</td>
+        <td class="p-3 text-slate-300">${r.matchedLayer}</td>
+        <td class="p-3">
+          <input type="text" value="${r.note}" onchange="auditResults[${realIdx}].note = this.value"
+            class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-sky-500">
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function copyForSheets() {
+    const rows = auditResults
+      .filter(r => r.status !== 'DEMO')
+      .map(r => `${r.name}\t${r.dim}\t${r.status === 'OK' ? 'DONE' : 'Check PSD'}\t${r.note}`);
+    const header = "File Name\tSize\tStatus\tQA Note\n";
+    navigator.clipboard.writeText(header + rows.join('\n')).then(() => {
+      alert('✅ Đã copy bảng kết quả! Bạn chỉ cần mở Google Sheets và bấm Ctrl + V.');
+    });
+  }
+
+  function openSheetModal() { document.getElementById('sheetModal').classList.remove('hidden'); }
+  function closeSheetModal() { document.getElementById('sheetModal').classList.add('hidden'); }
+  function parseSheetData() {
+    const raw = document.getElementById('sheetPasteArea').value;
+    const matches = raw.match(/[a-zA-Z0-9_-]+\.(png|jpg|jpeg)/gi) || [];
+    contractNames = [...new Set(matches)];
+    alert(`Đã nhận diện ${contractNames.length} tên file từ Contract Sheet.`);
+    closeSheetModal();
+  }
+</script>
+</body>
+</html>
