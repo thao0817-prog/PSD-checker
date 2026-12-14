@@ -1,0 +1,2282 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QA Art Tool - Visual PSD vs Folder/ZIP Checker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ag-psd@15.3.0/dist/bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    .checker-bg {
+      background-color: #1e293b;
+      background-image: linear-gradient(45deg, #334155 25%, transparent 25%),
+        linear-gradient(-45deg, #334155 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #334155 75%),
+        linear-gradient(-45deg, transparent 75%, #334155 75%);
+      background-size: 12px 12px;
+      background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-200 min-h-screen font-sans">
+
+  <!-- Header -->
+  <header class="bg-slate-900/95 backdrop-blur border-b border-slate-800 px-6 py-4 sticky top-0 z-30 flex flex-wrap justify-between items-center gap-4">
+    <div>
+      <h1 class="text-lg font-bold text-sky-400 flex flex-wrap items-center gap-2">
+        <span>👁️ QA Art Tool: Visual PSD vs Asset Checker</span>
+        <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full">Chỉ scan hình ảnh • Bỏ qua tên &amp; px</span>
+      </h1>
+      <p class="text-xs text-slate-400 mt-0.5">Kiểm tra xem toàn bộ asset trong Folder / ZIP đã đầy đủ trong PSD chưa bằng nhận diện hình ảnh trực quan</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button onclick="togglePsdDrawer()" id="toggleTreeBtn" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-sky-300 transition">
+        🖼️ Kho hình PSD (0)
+      </button>
+      <button id="csvBtn" onclick="exportActiveCsv()" disabled class="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-medium text-slate-200 transition">
+        💾 Tải CSV
+      </button>
+      <button id="copyBtn" onclick="copyActiveForSheets()" disabled class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition">
+        📄 Copy dán Google Sheets
+      </button>
+    </div>
+  </header>
+
+  <main class="max-w-[1520px] mx-auto p-6 space-y-5">
+
+    <!-- Khu vực nạp file -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <!-- 1. PSD Dropzone -->
+      <div id="psdDrop" class="border-2 border-dashed border-slate-700 hover:border-sky-500 bg-slate-900/60 rounded-xl p-5 transition flex flex-col justify-between gap-3">
+        <div class="text-center">
+          <div class="text-2xl mb-1">🎨</div>
+          <div id="psdTitle" class="font-semibold text-slate-100">1. Kéo thả hoặc chọn file .PSD / .PSB</div>
+          <div id="psdSub" class="text-xs text-slate-400 mt-1">Tự động render từng Layer &amp; Folder (kể cả folder/layer đang ẩn, hỗ trợ clipping &amp; blend mode)</div>
+        </div>
+        <div id="psdFileTags" class="hidden flex flex-wrap justify-center gap-1.5 text-[11px]"></div>
+        <div class="flex flex-wrap justify-center gap-2 pt-1">
+          <label class="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 rounded-lg text-xs font-semibold text-white cursor-pointer transition">
+            📂 Chọn PSD / PSB
+            <input type="file" id="psdInput" accept=".psd,.psb" multiple class="hidden">
+          </label>
+          <label id="psdAddBtn" class="hidden px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-sky-300 cursor-pointer transition">
+            ➕ Thêm PSD
+            <input type="file" id="psdAddInput" accept=".psd,.psb" multiple class="hidden">
+          </label>
+          <button id="psdClearBtn" onclick="clearPsds()" class="hidden px-3 py-1.5 bg-slate-800 hover:bg-rose-900/60 border border-slate-700 rounded-lg text-xs text-slate-300 transition">
+            🗑️ Xóa PSD
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. Asset Folder / ZIP Dropzone -->
+      <div id="assetDrop" class="border-2 border-dashed border-slate-700 hover:border-emerald-500 bg-slate-900/60 rounded-xl p-5 transition flex flex-col justify-between gap-3">
+        <div class="text-center">
+          <div class="text-2xl mb-1">📁</div>
+          <div id="assetTitle" class="font-semibold text-slate-100">2. Kéo thả Folder Asset, file .ZIP hoặc ảnh lẻ</div>
+          <div id="assetSub" class="text-xs text-slate-400 mt-1">Hỗ trợ PNG, WebP, JPG, GIF, SVG • Tự động cắt viền trong suốt, bỏ qua tên file &amp; độ phân giải px</div>
+        </div>
+        <div id="assetProgressWrap" class="hidden w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+          <div id="assetProgressBar" class="bg-emerald-500 h-2 transition-all duration-150" style="width: 0%"></div>
+        </div>
+        <div class="flex flex-wrap justify-center gap-2 pt-1">
+          <label class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-xs font-semibold text-white cursor-pointer transition">
+            📁 Chọn Folder Asset
+            <input type="file" id="folderInput" webkitdirectory directory multiple class="hidden">
+          </label>
+          <label class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-emerald-300 cursor-pointer transition">
+            📦 Chọn file .ZIP
+            <input type="file" id="zipInput" accept=".zip" class="hidden">
+          </label>
+          <label class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-slate-300 cursor-pointer transition">
+            🖼️ Chọn ảnh lẻ
+            <input type="file" id="filesInput" accept="image/*" multiple class="hidden">
+          </label>
+          <button id="assetClearBtn" onclick="clearAssets()" class="hidden px-3 py-1.5 bg-slate-800 hover:bg-rose-900/60 border border-slate-700 rounded-lg text-xs text-slate-300 transition">
+            🗑️ Xóa Asset
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Progress banner khi scan PSD / Compare -->
+    <div id="scanStatusBanner" class="hidden bg-sky-950/50 border border-sky-800/80 rounded-xl px-4 py-2.5 flex items-center justify-between gap-4 text-xs text-sky-200">
+      <div class="flex items-center gap-2">
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse"></span>
+        <span id="scanStatusText">Đang xử lý...</span>
+      </div>
+      <div class="w-48 bg-slate-800 rounded-full h-1.5 overflow-hidden">
+        <div id="scanStatusBar" class="bg-sky-400 h-1.5 transition-all duration-150" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- Thanh chuyển Tab chức năng -->
+    <div class="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-2">
+      <button id="tabBtnVisual" onclick="switchMainTab('visual')" class="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-600 text-white shadow transition">
+        🖼️ Đối chiếu Asset vs PSD
+      </button>
+      <button id="tabBtnText" onclick="switchMainTab('text')" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800 transition flex items-center gap-2">
+        <span>🔤 Kiểm tra Text &amp; Font</span>
+        <span id="textTabBadge" class="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300">0</span>
+      </button>
+    </div>
+
+    <!-- ==================== TAB 1: ĐỐI CHIẾU HÌNH ẢNH ==================== -->
+    <section id="tabPanelVisual" class="space-y-5">
+    <!-- Thanh thống kê & Điều khiển -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-4 text-xs sm:text-sm">
+          <div>Tổng cần check: <span id="statTotal" class="font-bold text-white">0</span></div>
+          <div>✅ Có trong PSD: <span id="statOk" class="font-bold text-emerald-400">0</span></div>
+          <div>⚠️ Gần giống: <span id="statWarn" class="font-bold text-amber-400">0</span></div>
+          <div>❌ Thiếu trong PSD: <span id="statErr" class="font-bold text-rose-400">0</span></div>
+          <div id="statCoverageWrap" class="hidden px-2.5 py-0.5 rounded-full text-xs font-bold border"></div>
+        </div>
+
+        <button onclick="runVisualScan()" class="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 rounded-lg text-xs font-bold text-white transition">
+          ▶ Quét lại
+        </button>
+      </div>
+
+      <div class="border-t border-slate-800 pt-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-4">
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Bỏ qua file ảnh có tên bắt đầu bằng chữ z (VD: z_demo.png)">
+            <input type="checkbox" id="skipDemoChk" checked onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
+            <span>Bỏ qua ảnh Demo (z...) <span id="demoSkippedCount" class="text-slate-500"></span></span>
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+            <input type="checkbox" id="includeHiddenChk" checked onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
+            <span>Quét cả Layer/Folder đang ẩn</span>
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Bật nếu asset được export bình thường nhưng trong PSD lại lật ngược trái/phải">
+            <input type="checkbox" id="allowFlipChk" onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
+            <span>Cho phép khớp lật ngang (Flip X)</span>
+          </label>
+          <div class="flex items-center gap-1.5 text-xs text-slate-300">
+            <span>Ngưỡng khớp:</span>
+            <select id="thresholdSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-xs">
+              <option value="82" selected>82% (Tiêu chuẩn)</option>
+              <option value="75">75% (Nới lỏng hiệu ứng/bóng)</option>
+              <option value="68">68% (Rất thoáng)</option>
+              <option value="90">90% (Chặt chẽ)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="text" id="searchInput" oninput="renderTable()" placeholder="Tìm theo tên / thư mục..." class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 w-48 focus:outline-none focus:border-sky-500">
+          <select id="filterSelect" onchange="renderTable()" class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200">
+            <option value="ALL">Hiển thị: Tất cả</option>
+            <option value="ISSUE">Chỉ hiện Thiếu + Gần giống</option>
+            <option value="ERR">Chỉ hiện Thiếu trong PSD (❌)</option>
+            <option value="WARN">Chỉ hiện Gần giống (⚠️)</option>
+            <option value="OK">Chỉ hiện Có trong PSD (✅)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Khu vực bảng đối chiếu & Kho hình PSD -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div id="mainTableCol" class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-800/80 text-slate-300 border-b border-slate-700">
+                <th class="p-3 w-12">STT</th>
+                <th class="p-3 min-w-[230px]">Asset trong Folder / ZIP</th>
+                <th class="p-3 w-28 text-center cursor-pointer hover:text-sky-300 select-none" onclick="toggleScoreSort()">
+                  Độ giống <span id="sortIndicator">⇅</span>
+                </th>
+                <th class="p-3 w-40">Kết quả quét</th>
+                <th class="p-3 min-w-[280px]">Hình khớp tìm thấy trong PSD</th>
+                <th class="p-3 w-64">Ghi chú QA (Sửa trực tiếp)</th>
+              </tr>
+            </thead>
+            <tbody id="resultBody" class="divide-y divide-slate-800">
+              <tr>
+                <td colspan="6" class="p-12 text-center text-slate-500">
+                  Nạp file <b>.PSD / .PSB</b> và <b>Folder Asset / .ZIP</b> ở trên — hệ thống sẽ tự động quét hình ảnh và kiểm tra độ đầy đủ.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Ngăn kéo xem toàn bộ hình đã render từ PSD -->
+      <div id="psdTreeCol" class="hidden lg:col-span-4 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden sticky top-20">
+        <div class="p-3 bg-slate-800/80 border-b border-slate-700 space-y-2">
+          <div class="flex justify-between items-center">
+            <span class="font-bold text-xs text-sky-400">🖼️ Kho hình đã quét từ PSD</span>
+            <button onclick="togglePsdDrawer()" class="text-slate-400 hover:text-white text-xs">✕ Đóng</button>
+          </div>
+          <div class="flex gap-2">
+            <input type="text" id="psdSearchInput" oninput="renderPsdGallery()" placeholder="Tìm layer / folder..." class="flex-1 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-sky-500">
+            <select id="psdGalleryFilter" onchange="renderPsdGallery()" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200">
+              <option value="ALL">Tất cả</option>
+              <option value="UNMATCHED">Chưa khớp Asset</option>
+              <option value="MATCHED">Đã khớp Asset</option>
+            </select>
+          </div>
+        </div>
+        <div id="psdGalleryList" class="max-h-[65vh] overflow-y-auto grid grid-cols-2 gap-2 p-2.5 text-xs"></div>
+      </div>
+    </div>
+    </section>
+
+    <!-- ==================== TAB 2: KIỂM TRA TEXT & FONT ==================== -->
+    <section id="tabPanelText" class="hidden space-y-5">
+      <!-- Bảng điều khiển Font Base & OCR -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div class="lg:col-span-6 space-y-1.5">
+            <label class="block text-xs font-semibold text-sky-300">
+              Font Base hợp lệ của dự án <span class="text-slate-400 font-normal">(phân cách bằng dấu phẩy, khớp theo tên hoặc tiền tố)</span>
+            </label>
+            <input type="text" id="fontBaseInput" oninput="onFontBaseChange()" placeholder="VD: Roboto, Montserrat, UTM, SVN-Gilroy, NotoSans" class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none">
+          </div>
+
+          <div class="lg:col-span-6 flex flex-wrap items-center justify-between lg:justify-end gap-2">
+            <select id="ocrLangSelect" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200" title="Ngôn ngữ nhận diện chữ trên layer ảnh">
+              <option value="eng" selected>OCR: Tiếng Anh + Số (Nhanh)</option>
+              <option value="vie+eng">OCR: Tiếng Việt + Anh</option>
+            </select>
+            <button id="runOcrBtn" onclick="runTextOcrScan()" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition">
+              🔍 Quét OCR tìm Text bị Merge
+            </button>
+            <button id="stopOcrBtn" onclick="stopTextOcrScan()" class="hidden px-3 py-2 bg-rose-700 hover:bg-rose-600 rounded-lg text-xs font-semibold text-white transition">
+              ⏹️ Dừng OCR
+            </button>
+            <button id="copyArtistBtn" onclick="copyTextIssuesForArtist()" disabled class="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold text-white transition" title="Copy danh sách tất cả layer bị merge chữ hoặc sai font để gửi Artist sửa">
+              📋 Copy DS lỗi báo Artist
+            </button>
+          </div>
+        </div>
+
+        <div class="border-t border-slate-800 pt-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-4 text-xs">
+            <div>Text Layer gốc: <span id="tStatTotal" class="font-bold text-white">0</span></div>
+            <div>✅ Đúng Font Base: <span id="tStatOk" class="font-bold text-emerald-400">0</span></div>
+            <div>❌ Sai/Lạ Font Base: <span id="tStatBadFont" class="font-bold text-rose-400">0</span></div>
+            <div>⚠️ Nghi Text bị Merge: <span id="tStatMerged" class="font-bold text-amber-400">0</span></div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input type="checkbox" id="includeHiddenTextChk" checked onchange="renderTextTab()" class="rounded bg-slate-800 border-slate-600">
+              <span>Quét cả Layer/Folder ẩn</span>
+            </label>
+            <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Hiển thị thêm tất cả Pixel Layer bình thường để bạn tự kiểm tra hoặc xem trước khi quét OCR">
+              <input type="checkbox" id="showAllPixelChk" onchange="renderTextTab()" class="rounded bg-slate-800 border-slate-600">
+              <span>Hiện cả Pixel Layer thường</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Thống kê danh sách Font đang dùng trong PSD -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-slate-200">📚 Danh sách Font xuất hiện trong các Text Layer gốc <span class="text-slate-500 font-normal">(bấm vào font để lọc nhanh)</span></span>
+          <button id="clearFontFilterBtn" onclick="setFontFilter('')" class="hidden text-[11px] text-sky-400 hover:underline">✕ Bỏ lọc font</button>
+        </div>
+        <div id="fontInventoryBox" class="flex flex-wrap gap-2 text-xs text-slate-500">
+          Nạp file PSD để thống kê danh sách font.
+        </div>
+      </div>
+
+      <!-- Thanh lọc bảng Text & Font -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="p-3 bg-slate-800/50 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div class="text-xs text-slate-400">
+            Lưu ý: Layer chữ đã bị <b>Rasterize / Merge</b> sẽ không còn lưu tên font trong PSD — dùng nút <b>Quét OCR</b> để phát hiện chữ nằm trên layer ảnh.
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="textSearchInput" oninput="renderTextTab()" placeholder="Tìm nội dung, font, layer..." class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 w-52 focus:outline-none focus:border-sky-500">
+            <select id="textFilterSelect" onchange="renderTextTab()" class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200">
+              <option value="ALL">Hiển thị: Tất cả mục liên quan</option>
+              <option value="ISSUE">Chỉ hiện lỗi (Sai Font + Nghi Merge)</option>
+              <option value="BAD_FONT">Chỉ hiện Sai / Lạ Font Base</option>
+              <option value="MERGED">Chỉ hiện Nghi Text bị Merge</option>
+              <option value="OK_TEXT">Chỉ hiện Text Layer chuẩn</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-800/80 text-slate-300 border-b border-slate-700">
+                <th class="p-3 w-12">STT</th>
+                <th class="p-3 w-20">Ảnh</th>
+                <th class="p-3 min-w-[220px]">File PSD &amp; Layer / Folder</th>
+                <th class="p-3 w-36">Loại Layer</th>
+                <th class="p-3 min-w-[180px]">Nội dung Text / OCR</th>
+                <th class="p-3 min-w-[170px]">Font &amp; Cỡ chữ</th>
+                <th class="p-3 w-48">Trạng thái kiểm tra</th>
+              </tr>
+            </thead>
+            <tbody id="textResultBody" class="divide-y divide-slate-800">
+              <tr>
+                <td colspan="7" class="p-12 text-center text-slate-500">
+                  Nạp file <b>.PSD / .PSB</b> ở trên để kiểm tra danh sách Text Layer, Font Base và phát hiện layer chữ bị merge.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal xem phóng to & so sánh trực tiếp -->
+  <div id="compareModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) closeCompareModal()">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 id="modalTitle" class="text-sm font-bold text-sky-300">So sánh chi tiết hình ảnh</h3>
+        <button onclick="closeCompareModal()" class="text-slate-400 hover:text-white text-sm px-2 py-1">✕ Đóng</button>
+      </div>
+      <div id="modalBody" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </div>
+  </div>
+
+<script>
+  const SIG_SIZE = 32;
+  const VALID_IMAGE_EXT = /\.(png|webp|jpe?g|gif|bmp|svg)$/i;
+  const BLEND_MODE_MAP = {
+    'normal': 'source-over',
+    'multiply': 'multiply',
+    'screen': 'screen',
+    'overlay': 'overlay',
+    'darken': 'darken',
+    'lighten': 'lighten',
+    'color dodge': 'color-dodge',
+    'color burn': 'color-burn',
+    'hard light': 'hard-light',
+    'soft light': 'soft-light',
+    'difference': 'difference',
+    'exclusion': 'exclusion',
+    'hue': 'hue',
+    'saturation': 'saturation',
+    'color': 'color',
+    'luminosity': 'luminosity'
+  };
+
+  let loadedPsdNames = [];
+  let psdVisualNodes = [];
+  let psdTextLayers = [];
+  let psdPixelLayers = [];
+  let assetVisualItems = [];
+  let scanResults = [];
+  let qaNotesMap = new Map(); // Lưu ghi chú theo path để không mất khi re-scan
+  let isDrawerOpen = false;
+  let scoreSortMode = 'NONE'; // 'NONE' | 'ASC' | 'DESC'
+  let activeMainTab = 'visual';
+  let selectedFontFilter = '';
+  let ocrRunning = false;
+  let ocrAbort = false;
+
+  // Khôi phục danh sách Font Base đã lưu
+  (function initFontBaseStorage() {
+    const saved = localStorage.getItem('qa_psd_font_bases');
+    if (saved !== null) {
+      const el = document.getElementById('fontBaseInput');
+      if (el) el.value = saved;
+    }
+  })();
+
+  function escHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function yieldFrame() {
+    return new Promise(resolve => setTimeout(resolve, 0));
+  }
+
+  function setStatus(visible, text = '', pct = 0) {
+    const banner = document.getElementById('scanStatusBanner');
+    if (!visible) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.classList.remove('hidden');
+    document.getElementById('scanStatusText').innerText = text;
+    document.getElementById('scanStatusBar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  }
+
+  // Cắt viền trong suốt để so sánh thuần túy nội dung hình ảnh, bỏ qua khoảng trống thừa & kích thước px
+  function getTrimmedBounds(canvas) {
+    const w = canvas.width;
+    const h = canvas.height;
+    if (!w || !h) return null;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const data = ctx.getImageData(0, 0, w, h).data;
+
+    const findBounds = (alphaThreshold) => {
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      const step = (w * h > 2000000) ? 2 : 1;
+
+      for (let y = 0; y < h; y += step) {
+        const rowOffset = y * w * 4;
+        for (let x = 0; x < w; x += step) {
+          if (data[rowOffset + x * 4 + 3] > alphaThreshold) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return null;
+      const x0 = Math.max(0, minX - (step > 1 ? step : 0));
+      const y0 = Math.max(0, minY - (step > 1 ? step : 0));
+      const x1 = Math.min(w - 1, maxX + (step > 1 ? step : 0));
+      const y1 = Math.min(h - 1, maxY + (step > 1 ? step : 0));
+      return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    };
+
+    return findBounds(14) || findBounds(2);
+  }
+
+  // Tạo chữ ký hình ảnh 32x32 (RGBA + Edge Map + Opaque Ratio + Thumbnail)
+  function extractVisualFingerprint(sourceCanvas) {
+    const trim = getTrimmedBounds(sourceCanvas);
+    if (!trim || trim.w < 2 || trim.h < 2) return null;
+
+    // 1. Chữ ký 32x32 chuẩn hóa (bất biến độ phân giải px)
+    const sigCanvas = document.createElement('canvas');
+    sigCanvas.width = SIG_SIZE;
+    sigCanvas.height = SIG_SIZE;
+    const sCtx = sigCanvas.getContext('2d', { willReadFrequently: true });
+    sCtx.imageSmoothingEnabled = true;
+    sCtx.imageSmoothingQuality = 'high';
+    sCtx.drawImage(sourceCanvas, trim.x, trim.y, trim.w, trim.h, 0, 0, SIG_SIZE, SIG_SIZE);
+    const sig = sCtx.getImageData(0, 0, SIG_SIZE, SIG_SIZE).data;
+
+    // 2. Độ sáng & bản đồ cạnh (Edge Gradient) để phân biệt các icon cùng màu nền
+    const total = SIG_SIZE * SIG_SIZE;
+    const lum = new Float32Array(total);
+    let opaqueCount = 0;
+
+    for (let i = 0; i < total; i++) {
+      const idx = i * 4;
+      const a = sig[idx + 3] / 255;
+      if (a > 0.92) opaqueCount++;
+      const l = (0.299 * sig[idx] + 0.587 * sig[idx + 1] + 0.114 * sig[idx + 2]) / 255;
+      lum[i] = l * a;
+    }
+
+    const grad = new Float32Array(total);
+    for (let y = 0; y < SIG_SIZE; y++) {
+      for (let x = 0; x < SIG_SIZE; x++) {
+        const i = y * SIG_SIZE + x;
+        const gx = x < SIG_SIZE - 1 ? Math.abs(lum[i + 1] - lum[i]) : 0;
+        const gy = y < SIG_SIZE - 1 ? Math.abs(lum[i + SIG_SIZE] - lum[i]) : 0;
+        grad[i] = Math.min(1, gx + gy);
+      }
+    }
+
+    // 3. Thumbnail giữ nguyên tỷ lệ để QA đối chiếu
+    const maxThumb = 144;
+    const scale = Math.min(maxThumb / trim.w, maxThumb / trim.h, 1);
+    const tw = Math.max(1, Math.round(trim.w * scale));
+    const th = Math.max(1, Math.round(trim.h * scale));
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = tw;
+    thumbCanvas.height = th;
+    const tCtx = thumbCanvas.getContext('2d');
+    tCtx.imageSmoothingEnabled = true;
+    tCtx.imageSmoothingQuality = 'high';
+    tCtx.drawImage(sourceCanvas, trim.x, trim.y, trim.w, trim.h, 0, 0, tw, th);
+
+    return {
+      sig,
+      grad,
+      isOpaque: (opaqueCount / total) > 0.96,
+      aspect: trim.w / trim.h,
+      trimW: trim.w,
+      trimH: trim.h,
+      thumb: thumbCanvas.toDataURL('image/png')
+    };
+  }
+
+  // So sánh 2 chữ ký hình ảnh (0 - 100%)
+  function compareVisual(fpA, fpB, flipX = false) {
+    const a = fpA.sig;
+    const b = fpB.sig;
+    const gA = fpA.grad;
+    const gB = fpB.grad;
+
+    let alphaDiffSum = 0;
+    let colorDiffSum = 0;
+    let edgeDiffSum = 0;
+    let activeWeightSum = 0;
+
+    for (let y = 0; y < SIG_SIZE; y++) {
+      const row = y * SIG_SIZE;
+      for (let x = 0; x < SIG_SIZE; x++) {
+        const idxA = row + x;
+        const idxB = row + (flipX ? (SIG_SIZE - 1 - x) : x);
+        const pA = idxA * 4;
+        const pB = idxB * 4;
+
+        const a1 = a[pA + 3];
+        const a2 = b[pB + 3];
+        alphaDiffSum += Math.abs(a1 - a2) / 255;
+
+        if (a1 > 16 || a2 > 16) {
+          const w = Math.max(a1, a2) / 255;
+          activeWeightSum += w;
+          edgeDiffSum += Math.abs(gA[idxA] - gB[idxB]) * w;
+
+          if (a1 > 16 && a2 > 16) {
+            const dr = Math.abs(a[pA] - b[pB]) / 255;
+            const dg = Math.abs(a[pA + 1] - b[pB + 1]) / 255;
+            const db = Math.abs(a[pA + 2] - b[pB + 2]) / 255;
+            colorDiffSum += ((dr + dg + db) / 3) * w;
+          } else {
+            colorDiffSum += w;
+          }
+        }
+      }
+    }
+
+    const totalPixels = SIG_SIZE * SIG_SIZE;
+    const shapeSim = 1 - (alphaDiffSum / totalPixels);
+    const colorSim = activeWeightSum > 0 ? (1 - (colorDiffSum / activeWeightSum)) : 0;
+    const edgeSim = activeWeightSum > 0 ? (1 - (edgeDiffSum / activeWeightSum)) : 0;
+
+    // Phạt tỷ lệ khung hình mượt dần khi khác biệt ngang/dọc quá lớn
+    const ratioDiff = Math.max(fpA.aspect, fpB.aspect) / Math.max(0.01, Math.min(fpA.aspect, fpB.aspect));
+    let ratioPenalty = 1.0;
+    if (ratioDiff > 2.5) {
+      ratioPenalty = Math.max(0.4, 0.68 - (ratioDiff - 2.5) * 0.15);
+    } else if (ratioDiff > 1.6) {
+      ratioPenalty = 0.91 - (ratioDiff - 1.6) * 0.25;
+    } else if (ratioDiff > 1.25) {
+      ratioPenalty = 1.0 - (ratioDiff - 1.25) * 0.25;
+    }
+
+    // Nếu cả 2 đều là ảnh đặc hoàn toàn (JPG/nền kín), không dùng shapeSim vì mặc định = 100%
+    let baseSim;
+    if (fpA.isOpaque && fpB.isOpaque) {
+      baseSim = colorSim * 0.65 + edgeSim * 0.35;
+    } else {
+      baseSim = shapeSim * 0.35 + colorSim * 0.45 + edgeSim * 0.20;
+    }
+
+    const rawScore = baseSim * ratioPenalty * 100;
+    return Math.max(0, Math.min(100, Math.round(rawScore)));
+  }
+
+  // Render một cây con của Folder PSD thành canvas hoàn chỉnh (hỗ trợ đệ quy subfolder opacity, clipping mask & blendMode)
+  function renderGroupComposite(children) {
+    const drawUnits = []; // mỗi unit là { canvas, left, top, right, bottom, opacity, blendMode }
+
+    const buildUnits = (nodes, inheritedOpacity) => {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.hidden) continue;
+
+        const curOpacity = inheritedOpacity * (typeof n.opacity === 'number' ? n.opacity : 1);
+        if (curOpacity <= 0.01) continue;
+
+        if (n.children && Array.isArray(n.children)) {
+          // Nếu subfolder có opacity riêng < 1, render nó ra canvas riêng rồi ghép vào
+          if (typeof n.opacity === 'number' && n.opacity < 0.99) {
+            const sub = renderGroupComposite(n.children);
+            if (sub) {
+              drawUnits.push({
+                canvas: sub.canvas,
+                left: sub.left,
+                top: sub.top,
+                right: sub.left + sub.canvas.width,
+                bottom: sub.top + sub.canvas.height,
+                opacity: curOpacity,
+                blendMode: n.blendMode || 'normal',
+                clipping: !!n.clipping
+              });
+            }
+          } else {
+            buildUnits(n.children, curOpacity);
+          }
+        } else if (n.canvas && n.canvas.width > 0 && n.canvas.height > 0) {
+          const left = n.left ?? 0;
+          const top = n.top ?? 0;
+          drawUnits.push({
+            canvas: n.canvas,
+            left,
+            top,
+            right: n.right ?? (left + n.canvas.width),
+            bottom: n.bottom ?? (top + n.canvas.height),
+            opacity: curOpacity,
+            blendMode: n.blendMode || 'normal',
+            clipping: !!n.clipping
+          });
+        }
+      }
+    };
+
+    buildUnits(children, 1);
+    if (!drawUnits.length) return null;
+
+    let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
+    for (const u of drawUnits) {
+      if (u.left < minL) minL = u.left;
+      if (u.top < minT) minT = u.top;
+      if (u.right > maxR) maxR = u.right;
+      if (u.bottom > maxB) maxB = u.bottom;
+    }
+
+    const gw = Math.round(maxR - minL);
+    const gh = Math.round(maxB - minT);
+    if (gw < 2 || gh < 2 || gw > 8000 || gh > 8000) return null;
+
+    const comp = document.createElement('canvas');
+    comp.width = gw;
+    comp.height = gh;
+    const ctx = comp.getContext('2d');
+
+    for (let i = 0; i < drawUnits.length; i++) {
+      const base = drawUnits[i];
+      // Kiểm tra xem có các layer clipping ngay sau base không
+      let j = i + 1;
+      while (j < drawUnits.length && drawUnits[j].clipping) j++;
+
+      if (j > i + 1) {
+        // Có clipping group -> render lên canvas tạm với source-atop
+        const bw = Math.max(1, base.canvas.width);
+        const bh = Math.max(1, base.canvas.height);
+        const clipCanvas = document.createElement('canvas');
+        clipCanvas.width = bw;
+        clipCanvas.height = bh;
+        const cCtx = clipCanvas.getContext('2d');
+        cCtx.drawImage(base.canvas, 0, 0);
+
+        for (let k = i + 1; k < j; k++) {
+          const clipLayer = drawUnits[k];
+          cCtx.save();
+          cCtx.globalAlpha = clipLayer.opacity;
+          cCtx.globalCompositeOperation = 'source-atop';
+          cCtx.drawImage(clipLayer.canvas, clipLayer.left - base.left, clipLayer.top - base.top);
+          cCtx.restore();
+        }
+
+        ctx.save();
+        ctx.globalAlpha = base.opacity;
+        ctx.globalCompositeOperation = BLEND_MODE_MAP[base.blendMode] || 'source-over';
+        ctx.drawImage(clipCanvas, base.left - minL, base.top - minT);
+        ctx.restore();
+        i = j - 1;
+      } else {
+        ctx.save();
+        ctx.globalAlpha = base.opacity;
+        ctx.globalCompositeOperation = BLEND_MODE_MAP[base.blendMode] || 'source-over';
+        ctx.drawImage(base.canvas, base.left - minL, base.top - minT);
+        ctx.restore();
+      }
+    }
+
+    return { canvas: comp, left: minL, top: minT };
+  }
+
+  // Trích xuất metadata Text & Font từ Type Layer của ag-psd
+  function extractTextMeta(node) {
+    const t = node.text;
+    if (!t) return null;
+    const rawText = String(t.text ?? '').replace(/\r/g, '\n').trim();
+    const fonts = [];
+    const fontSet = new Set();
+    const sizes = new Set();
+
+    const addStyle = (st) => {
+      if (!st) return;
+      const fname = st.font && st.font.name ? String(st.font.name).trim() : '';
+      if (fname && !fontSet.has(fname)) {
+        fontSet.add(fname);
+        fonts.push(fname);
+      }
+      if (typeof st.fontSize === 'number' && st.fontSize > 0) {
+        sizes.add(Math.round(st.fontSize * 10) / 10);
+      }
+    };
+
+    addStyle(t.style);
+    if (Array.isArray(t.styleRuns)) {
+      t.styleRuns.forEach(run => addStyle(run && run.style));
+    }
+
+    return {
+      text: rawText,
+      fonts,
+      sizes: Array.from(sizes),
+      missingFontInfo: fonts.length === 0
+    };
+  }
+
+  function isTextSuspectName(layerName, fullPath) {
+    const target = `${layerName || ''} ${fullPath || ''}`;
+    return /(^|[_\-\s/])(txt|text|title|label|lbl|caption|sub|desc|msg|font|num|number|score|lv|level|price|cost|timer|countdown|dmg|damage|hp|atk|def)([_\-\s/\d]|$)/i.test(target);
+  }
+
+  function createOcrDataUrl(canvas) {
+    const trim = getTrimmedBounds(canvas);
+    if (!trim || trim.w < 6 || trim.h < 6) return null;
+    const maxDim = 800;
+    const scale = Math.min(maxDim / trim.w, maxDim / trim.h, 1);
+    const ow = Math.max(1, Math.round(trim.w * scale));
+    const oh = Math.max(1, Math.round(trim.h * scale));
+    const oc = document.createElement('canvas');
+    oc.width = ow;
+    oc.height = oh;
+    const ctx = oc.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, trim.x, trim.y, trim.w, trim.h, 0, 0, ow, oh);
+    return {
+      ocrSrc: oc.toDataURL('image/png'),
+      trimW: trim.w,
+      trimH: trim.h
+    };
+  }
+
+  // Duyệt cây PSD: Render từng Layer và từng Folder thành hình ảnh độc lập + thu thập Text/Pixel layer
+  async function collectPsdVisuals(node, pathArr, ancestorHidden, psdFileName, outList, progressState) {
+    const label = (node.name || '').trim();
+    const curPath = label ? [...pathArr, label] : pathArr;
+    const isHidden = ancestorHidden || !!node.hidden;
+
+    if (node.children && Array.isArray(node.children)) {
+      for (const child of node.children) {
+        await collectPsdVisuals(child, curPath, isHidden, psdFileName, outList, progressState);
+      }
+
+      if (label) {
+        const compRes = renderGroupComposite(node.children);
+        if (compRes) {
+          const fp = extractVisualFingerprint(compRes.canvas);
+          if (fp) {
+            outList.push({
+              id: outList.length,
+              type: 'Folder',
+              path: curPath.join(' / '),
+              file: psdFileName,
+              hidden: isHidden,
+              matchedCount: 0,
+              fp
+            });
+          }
+        }
+      }
+    } else {
+      const displayPath = curPath.length ? curPath.join(' / ') : '[Flattened PSD]';
+      const hasCanvas = !!(node.canvas && node.canvas.width > 0 && node.canvas.height > 0);
+      const fp = hasCanvas ? extractVisualFingerprint(node.canvas) : null;
+
+      if (fp) {
+        outList.push({
+          id: outList.length,
+          type: 'Layer',
+          path: displayPath,
+          file: psdFileName,
+          hidden: isHidden,
+          matchedCount: 0,
+          fp
+        });
+      }
+
+      // Phân loại phục vụ Tab "Kiểm tra Text & Font"
+      const textMeta = extractTextMeta(node);
+      if (textMeta) {
+        psdTextLayers.push({
+          id: psdTextLayers.length,
+          file: psdFileName,
+          path: displayPath,
+          name: label || displayPath,
+          hidden: isHidden,
+          thumb: fp ? fp.thumb : null,
+          trimW: fp ? fp.trimW : (node.canvas ? node.canvas.width : 0),
+          trimH: fp ? fp.trimH : (node.canvas ? node.canvas.height : 0),
+          text: textMeta.text,
+          fonts: textMeta.fonts,
+          sizes: textMeta.sizes,
+          missingFontInfo: textMeta.missingFontInfo
+        });
+      } else if (hasCanvas && fp) {
+        const ocrInfo = createOcrDataUrl(node.canvas);
+        if (ocrInfo) {
+          psdPixelLayers.push({
+            id: psdPixelLayers.length,
+            file: psdFileName,
+            path: displayPath,
+            name: label || displayPath,
+            hidden: isHidden,
+            thumb: fp.thumb,
+            trimW: ocrInfo.trimW,
+            trimH: ocrInfo.trimH,
+            ocrSrc: ocrInfo.ocrSrc,
+            nameSuspect: isTextSuspectName(label, displayPath),
+            ocrResult: null
+          });
+        }
+      }
+    }
+
+    progressState.count++;
+    if (progressState.count % 25 === 0) {
+      await yieldFrame();
+    }
+  }
+
+  function releasePsdCanvases(node) {
+    if (node.canvas) node.canvas = null;
+    if (node.mask && node.mask.canvas) node.mask.canvas = null;
+    if (node.children) node.children.forEach(releasePsdCanvases);
+  }
+
+  // ==================== 1. XỬ LÝ NẠP PSD / PSB ====================
+  async function loadPsdFiles(files, append = false) {
+    const validFiles = Array.from(files).filter(f => /\.(psd|psb)$/i.test(f.name));
+    if (!validFiles.length) return;
+
+    if (!append) {
+      psdVisualNodes = [];
+      psdTextLayers = [];
+      psdPixelLayers = [];
+      loadedPsdNames = [];
+      selectedFontFilter = '';
+    }
+
+    document.getElementById('psdTitle').innerText = `⏳ Đang phân tích ${validFiles.length} file PSD/PSB...`;
+    setStatus(true, `Đang đọc & render hình ảnh từ ${validFiles.length} file PSD...`, 10);
+    await yieldFrame();
+
+    let failedFiles = [];
+    for (let i = 0; i < validFiles.length; i++) {
+      const file = validFiles[i];
+      setStatus(true, `Đang render PSD (${i + 1}/${validFiles.length}): ${file.name}`, Math.round(((i + 0.3) / validFiles.length) * 100));
+      await yieldFrame();
+      try {
+        const buf = await file.arrayBuffer();
+        const psd = agPsd.readPsd(buf);
+        const progressState = { count: 0 };
+        await collectPsdVisuals(psd, [], false, file.name, psdVisualNodes, progressState);
+        // Nếu PSD không có layer (hoặc toàn bộ folder rỗng) nhưng có ảnh tổng hợp psd.canvas
+        if (psd.canvas && (!psd.children || psd.children.length === 0)) {
+          const fp = extractVisualFingerprint(psd.canvas);
+          if (fp) {
+            psdVisualNodes.push({
+              id: psdVisualNodes.length,
+              type: 'PSD',
+              path: '[Ảnh tổng hợp PSD]',
+              file: file.name,
+              hidden: false,
+              matchedCount: 0,
+              fp
+            });
+          }
+        }
+        releasePsdCanvases(psd);
+        if (!loadedPsdNames.includes(file.name)) loadedPsdNames.push(file.name);
+      } catch (err) {
+        console.error('Lỗi đọc PSD:', file.name, err);
+        failedFiles.push(file.name);
+      }
+    }
+
+    setStatus(false);
+    updatePsdUi(failedFiles);
+    renderPsdGallery();
+    renderTextTab();
+    if (assetVisualItems.length) runVisualScan();
+  }
+
+  function updatePsdUi(failedFiles = []) {
+    const drop = document.getElementById('psdDrop');
+    const tags = document.getElementById('psdFileTags');
+    const addBtn = document.getElementById('psdAddBtn');
+    const clearBtn = document.getElementById('psdClearBtn');
+
+    if (loadedPsdNames.length > 0) {
+      drop.classList.add('border-emerald-500');
+      document.getElementById('psdTitle').innerText = `✅ Đã quét ${psdVisualNodes.length} khối hình từ ${loadedPsdNames.length} PSD`;
+      document.getElementById('psdSub').innerText = failedFiles.length
+        ? `⚠️ Lỗi đọc ${failedFiles.length} file: ${failedFiles.join(', ')}`
+        : 'Sẵn sàng đối chiếu hình ảnh với Asset trong Folder / ZIP';
+      tags.classList.remove('hidden');
+      tags.innerHTML = loadedPsdNames.map(n => `<span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300">${escHtml(n)}</span>`).join('');
+      addBtn.classList.remove('hidden');
+      clearBtn.classList.remove('hidden');
+    } else {
+      drop.classList.remove('border-emerald-500');
+      document.getElementById('psdTitle').innerText = '1. Kéo thả hoặc chọn file .PSD / .PSB';
+      document.getElementById('psdSub').innerText = 'Tự động render từng Layer & Folder (kể cả folder/layer đang ẩn, hỗ trợ clipping & blend mode)';
+      tags.classList.add('hidden');
+      tags.innerHTML = '';
+      addBtn.classList.add('hidden');
+      clearBtn.classList.add('hidden');
+    }
+    document.getElementById('toggleTreeBtn').innerText = `🖼️ Kho hình PSD (${psdVisualNodes.length})`;
+  }
+
+  function clearPsds() {
+    psdVisualNodes = [];
+    psdTextLayers = [];
+    psdPixelLayers = [];
+    loadedPsdNames = [];
+    selectedFontFilter = '';
+    ocrAbort = true;
+    document.getElementById('psdInput').value = '';
+    document.getElementById('psdAddInput').value = '';
+    updatePsdUi();
+    renderPsdGallery();
+    renderTextTab();
+    runVisualScan();
+  }
+
+  document.getElementById('psdInput').addEventListener('change', (e) => {
+    loadPsdFiles(e.target.files, false);
+    e.target.value = '';
+  });
+  document.getElementById('psdAddInput').addEventListener('change', (e) => {
+    loadPsdFiles(e.target.files, true);
+    e.target.value = '';
+  });
+
+  // ==================== 2. XỬ LÝ NẠP FOLDER / ZIP / ẢNH LẺ ====================
+  function isIgnoredPath(path) {
+    const normalized = path.replace(/\\/g, '/');
+    if (normalized.includes('__MACOSX/')) return true;
+    const base = normalized.split('/').pop() || '';
+    if (!base || base.startsWith('._') || base === '.DS_Store' || base.toLowerCase() === 'thumbs.db') return true;
+    return !VALID_IMAGE_EXT.test(base);
+  }
+
+  function blobToFingerprint(blob) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width || 256;
+          const h = img.naturalHeight || img.height || 256;
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          const fp = extractVisualFingerprint(canvas);
+          resolve({ fp, origW: w, origH: h });
+        } catch (err) {
+          resolve(null);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
+      img.src = url;
+    });
+  }
+
+  async function processAssetEntries(entries, sourceLabel) {
+    const validEntries = entries
+      .filter(e => !isIgnoredPath(e.relPath))
+      .sort((a, b) => a.relPath.localeCompare(b.relPath));
+
+    if (!validEntries.length) {
+      alert('Không tìm thấy file hình ảnh hợp lệ (PNG, WebP, JPG, GIF, SVG) trong nguồn đã chọn.');
+      return;
+    }
+
+    assetVisualItems = [];
+    const progWrap = document.getElementById('assetProgressWrap');
+    const progBar = document.getElementById('assetProgressBar');
+    progWrap.classList.remove('hidden');
+    progBar.style.width = '0%';
+    document.getElementById('assetTitle').innerText = `⏳ Đang phân tích ${validEntries.length} ảnh từ ${sourceLabel}...`;
+    setStatus(true, `Đang trích xuất hình ảnh từ ${validEntries.length} asset...`, 0);
+
+    for (let i = 0; i < validEntries.length; i++) {
+      const item = validEntries[i];
+      const blob = item.getBlob ? await item.getBlob() : item.file;
+      const decoded = await blobToFingerprint(blob);
+      if (decoded && decoded.fp) {
+        const cleanPath = item.relPath.replace(/\\/g, '/');
+        const fileName = cleanPath.split('/').pop() || cleanPath;
+        assetVisualItems.push({
+          id: assetVisualItems.length,
+          path: cleanPath,
+          name: fileName,
+          origW: decoded.origW,
+          origH: decoded.origH,
+          fp: decoded.fp
+        });
+      }
+      if ((i + 1) % 8 === 0 || i === validEntries.length - 1) {
+        const pct = Math.round(((i + 1) / validEntries.length) * 100);
+        progBar.style.width = `${pct}%`;
+        setStatus(true, `Đang đọc asset (${i + 1}/${validEntries.length})...`, pct);
+        await yieldFrame();
+      }
+    }
+
+    progWrap.classList.add('hidden');
+    setStatus(false);
+    updateAssetUi(sourceLabel);
+    runVisualScan();
+  }
+
+  function updateAssetUi(sourceLabel = '') {
+    const drop = document.getElementById('assetDrop');
+    const clearBtn = document.getElementById('assetClearBtn');
+    if (assetVisualItems.length > 0) {
+      drop.classList.add('border-emerald-500');
+      document.getElementById('assetTitle').innerText = `✅ Đã nạp ${assetVisualItems.length} hình ảnh (${sourceLabel})`;
+      document.getElementById('assetSub').innerText = 'Đã cắt viền trong suốt và trích xuất chữ ký hình ảnh xong';
+      clearBtn.classList.remove('hidden');
+    } else {
+      drop.classList.remove('border-emerald-500');
+      document.getElementById('assetTitle').innerText = '2. Kéo thả Folder Asset, file .ZIP hoặc ảnh lẻ';
+      document.getElementById('assetSub').innerText = 'Hỗ trợ PNG, WebP, JPG, GIF, SVG • Tự động cắt viền trong suốt, bỏ qua tên file & độ phân giải px';
+      clearBtn.classList.add('hidden');
+    }
+  }
+
+  function clearAssets() {
+    assetVisualItems = [];
+    document.getElementById('folderInput').value = '';
+    document.getElementById('zipInput').value = '';
+    document.getElementById('filesInput').value = '';
+    updateAssetUi();
+    runVisualScan();
+  }
+
+  // Chọn Folder trực tiếp
+  document.getElementById('folderInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    const rootName = (files[0].webkitRelativePath || '').split('/')[0] || 'Folder';
+    const entries = files.map(f => ({
+      file: f,
+      relPath: f.webkitRelativePath || f.name
+    }));
+    await processAssetEntries(entries, `Folder "${rootName}"`);
+  });
+
+  // Chọn nhiều ảnh lẻ
+  document.getElementById('filesInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    const entries = files.map(f => ({ file: f, relPath: f.name }));
+    await processAssetEntries(entries, `${files.length} ảnh lẻ`);
+  });
+
+  // Chọn file ZIP
+  async function loadZipFile(file) {
+    if (!file) return;
+    document.getElementById('assetTitle').innerText = `⏳ Đang giải nén ${file.name}...`;
+    setStatus(true, `Đang giải nén file ZIP: ${file.name}...`, 15);
+    await yieldFrame();
+    try {
+      const zip = await JSZip.loadAsync(file);
+      const entries = [];
+      zip.forEach((relPath, zipEntry) => {
+        if (!zipEntry.dir) {
+          entries.push({
+            relPath,
+            getBlob: () => zipEntry.async('blob')
+          });
+        }
+      });
+      await processAssetEntries(entries, `ZIP "${file.name}"`);
+    } catch (err) {
+      setStatus(false);
+      alert('Không thể đọc file ZIP: ' + err.message);
+      updateAssetUi();
+    }
+  }
+
+  document.getElementById('zipInput').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    loadZipFile(file);
+  });
+
+  // ==================== 3. DRAG & DROP (Hỗ trợ cả Folder đệ quy) ====================
+  async function traverseEntry(entry, prefix = '') {
+    if (entry.isFile) {
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      const relPath = prefix ? `${prefix}/${file.name}` : file.name;
+      return [{ file, relPath }];
+    }
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const allEntries = [];
+      while (true) {
+        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (!batch || batch.length === 0) break;
+        allEntries.push(...batch);
+      }
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const result = [];
+      for (const child of allEntries) {
+        result.push(...await traverseEntry(child, nextPrefix));
+      }
+      return result;
+    }
+    return [];
+  }
+
+  function setupDropZone(el, activeClass, onDropHandler) {
+    ['dragenter', 'dragover'].forEach(evt => {
+      el.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.classList.add(activeClass, 'bg-slate-800/70');
+      });
+    });
+    ['dragleave', 'drop'].forEach(evt => {
+      el.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.classList.remove(activeClass, 'bg-slate-800/70');
+      });
+    });
+    el.addEventListener('drop', onDropHandler);
+  }
+
+  setupDropZone(document.getElementById('psdDrop'), 'border-sky-400', async (e) => {
+    const files = e.dataTransfer?.files;
+    if (files && files.length) {
+      await loadPsdFiles(files, loadedPsdNames.length > 0);
+    }
+  });
+
+  setupDropZone(document.getElementById('assetDrop'), 'border-emerald-400', async (e) => {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+
+    // Thu thập synchronous webkitGetAsEntry trước khi await
+    const items = Array.from(dt.items || []);
+    const entries = items.map(it => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
+
+    if (entries.length === 1 && entries[0].isFile && /\.zip$/i.test(entries[0].name)) {
+      const file = await new Promise((resolve, reject) => entries[0].file(resolve, reject));
+      await loadZipFile(file);
+      return;
+    }
+
+    if (entries.length > 0) {
+      const collected = [];
+      for (const entry of entries) {
+        collected.push(...await traverseEntry(entry, ''));
+      }
+      const label = entries.length === 1 && entries[0].isDirectory
+        ? `Folder "${entries[0].name}"`
+        : `${collected.length} file kéo thả`;
+      await processAssetEntries(collected, label);
+      return;
+    }
+
+    const files = Array.from(dt.files || []);
+    if (files.length === 1 && /\.zip$/i.test(files[0].name)) {
+      await loadZipFile(files[0]);
+    } else if (files.length > 0) {
+      await processAssetEntries(files.map(f => ({ file: f, relPath: f.name })), `${files.length} ảnh kéo thả`);
+    }
+  });
+
+  // ==================== 4. SO KHỚP HÌNH ẢNH (VISUAL SCAN) ====================
+  async function runVisualScan() {
+    // Reset trạng thái khớp trên các node PSD
+    psdVisualNodes.forEach(n => { n.matchedCount = 0; });
+
+    if (!assetVisualItems.length) {
+      scanResults = [];
+      document.getElementById('demoSkippedCount').innerText = '';
+      updateSummaryStats(0, 0, 0, 0);
+      renderTable();
+      renderPsdGallery();
+      return;
+    }
+
+    const skipDemo = document.getElementById('skipDemoChk').checked;
+    const includeHidden = document.getElementById('includeHiddenChk').checked;
+    const allowFlip = document.getElementById('allowFlipChk').checked;
+    const threshold = parseInt(document.getElementById('thresholdSelect').value, 10) || 82;
+    const warnThreshold = Math.max(55, threshold - 12);
+
+    const candidatePsds = includeHidden
+      ? psdVisualNodes
+      : psdVisualNodes.filter(n => !n.hidden);
+
+    let skippedDemo = 0;
+    const targetAssets = [];
+    for (const item of assetVisualItems) {
+      if (skipDemo && /^z/i.test(item.name)) {
+        skippedDemo++;
+      } else {
+        targetAssets.push(item);
+      }
+    }
+    document.getElementById('demoSkippedCount').innerText = skippedDemo > 0 ? `(đã bỏ qua ${skippedDemo})` : '';
+
+    if (!candidatePsds.length) {
+      scanResults = targetAssets.map(asset => ({
+        asset,
+        candidates: [],
+        selectedCandidateIdx: 0,
+        bestScore: 0,
+        status: 'ERR',
+        note: qaNotesMap.get(asset.path) || ''
+      }));
+      updateSummaryStats(targetAssets.length, 0, 0, targetAssets.length);
+      renderTable();
+      renderPsdGallery();
+      return;
+    }
+
+    setStatus(true, `Đang so khớp hình ảnh (${targetAssets.length} asset × ${candidatePsds.length} khối PSD)...`, 0);
+    const results = [];
+
+    for (let i = 0; i < targetAssets.length; i++) {
+      const asset = targetAssets[i];
+      const top = []; // Lưu top 3 ứng viên giống nhất
+
+      for (let j = 0; j < candidatePsds.length; j++) {
+        const node = candidatePsds[j];
+        let score = compareVisual(asset.fp, node.fp, false);
+        let flipped = false;
+
+        if (allowFlip && score < 98) {
+          const flipScore = compareVisual(asset.fp, node.fp, true);
+          if (flipScore > score) {
+            score = flipScore;
+            flipped = true;
+          }
+        }
+
+        if (top.length < 3 || score > top[top.length - 1].score) {
+          top.push({ node, score, flipped });
+          top.sort((a, b) => b.score - a.score);
+          if (top.length > 3) top.length = 3;
+        }
+      }
+
+      const bestScore = top.length ? top[0].score : 0;
+      let status = 'ERR';
+      if (bestScore >= threshold) status = 'OK';
+      else if (bestScore >= warnThreshold) status = 'WARN';
+
+      if (status !== 'ERR' && top[0]) {
+        top[0].node.matchedCount++;
+      }
+
+      results.push({
+        asset,
+        candidates: top,
+        selectedCandidateIdx: 0,
+        bestScore,
+        status,
+        note: qaNotesMap.get(asset.path) || ''
+      });
+
+      if ((i + 1) % 10 === 0 || i === targetAssets.length - 1) {
+        const pct = Math.round(((i + 1) / targetAssets.length) * 100);
+        setStatus(true, `Đang đối chiếu hình ảnh (${i + 1}/${targetAssets.length})...`, pct);
+        await yieldFrame();
+      }
+    }
+
+    scanResults = results;
+    setStatus(false);
+    recalcStatsFromResults();
+    renderTable();
+    renderPsdGallery();
+  }
+
+  function recalcStatsFromResults() {
+    let ok = 0, warn = 0, err = 0;
+    for (const r of scanResults) {
+      if (r.status === 'OK') ok++;
+      else if (r.status === 'WARN') warn++;
+      else err++;
+    }
+    updateSummaryStats(scanResults.length, ok, warn, err);
+  }
+
+  function updateSummaryStats(total, ok, warn, err) {
+    document.getElementById('statTotal').innerText = total;
+    document.getElementById('statOk').innerText = ok;
+    document.getElementById('statWarn').innerText = warn;
+    document.getElementById('statErr').innerText = err;
+
+    const hasResults = total > 0 && psdVisualNodes.length > 0;
+    updateExportButtonsState();
+
+    const covEl = document.getElementById('statCoverageWrap');
+    if (hasResults) {
+      const pct = Math.round((ok / total) * 100);
+      covEl.classList.remove('hidden', 'bg-emerald-950', 'text-emerald-300', 'border-emerald-800', 'bg-amber-950', 'text-amber-300', 'border-amber-800', 'bg-rose-950', 'text-rose-300', 'border-rose-800');
+      if (pct === 100) {
+        covEl.classList.add('bg-emerald-950', 'text-emerald-300', 'border-emerald-800');
+      } else if (pct >= 75) {
+        covEl.classList.add('bg-amber-950', 'text-amber-300', 'border-amber-800');
+      } else {
+        covEl.classList.add('bg-rose-950', 'text-rose-300', 'border-rose-800');
+      }
+      covEl.innerText = `Đủ trong PSD: ${pct}% (${ok}/${total})`;
+    } else {
+      covEl.classList.add('hidden');
+    }
+  }
+
+  // ==================== 5. RENDER BẢNG KẾT QUẢ & TƯƠNG TÁC ====================
+  function toggleScoreSort() {
+    if (scoreSortMode === 'NONE') scoreSortMode = 'ASC';
+    else if (scoreSortMode === 'ASC') scoreSortMode = 'DESC';
+    else scoreSortMode = 'NONE';
+
+    document.getElementById('sortIndicator').innerText =
+      scoreSortMode === 'ASC' ? '↑' : (scoreSortMode === 'DESC' ? '↓' : '⇅');
+    renderTable();
+  }
+
+  function selectCandidate(resultIndex, candidateIndex) {
+    const row = scanResults[resultIndex];
+    if (!row || !row.candidates[candidateIndex]) return;
+
+    const oldCand = row.candidates[row.selectedCandidateIdx];
+    if (row.status !== 'ERR' && oldCand && oldCand.node.matchedCount > 0) {
+      oldCand.node.matchedCount--;
+    }
+
+    row.selectedCandidateIdx = candidateIndex;
+    const picked = row.candidates[candidateIndex];
+    row.bestScore = picked.score;
+
+    const threshold = parseInt(document.getElementById('thresholdSelect').value, 10) || 82;
+    const warnThreshold = Math.max(55, threshold - 12);
+    row.status = picked.score >= threshold ? 'OK' : (picked.score >= warnThreshold ? 'WARN' : 'ERR');
+
+    if (row.status !== 'ERR') {
+      picked.node.matchedCount++;
+    }
+
+    recalcStatsFromResults();
+    renderTable();
+    renderPsdGallery();
+  }
+
+  function updateQaNote(resultIndex, value) {
+    const row = scanResults[resultIndex];
+    if (!row) return;
+    row.note = value;
+    qaNotesMap.set(row.asset.path, value);
+  }
+
+  function renderTable() {
+    const tbody = document.getElementById('resultBody');
+    if (!scanResults.length) {
+      const msg = assetVisualItems.length && !psdVisualNodes.length
+        ? `Đã nạp <b>${assetVisualItems.length}</b> ảnh asset — hãy nạp thêm file <b>.PSD / .PSB</b> ở ô số 1 để bắt đầu đối chiếu.`
+        : 'Nạp file <b>.PSD / .PSB</b> và <b>Folder Asset / .ZIP</b> ở trên — hệ thống sẽ tự động quét hình ảnh và kiểm tra độ đầy đủ.';
+      tbody.innerHTML = `<tr><td colspan="6" class="p-12 text-center text-slate-500">${msg}</td></tr>`;
+      return;
+    }
+
+    const filter = document.getElementById('filterSelect').value;
+    const query = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+
+    let indexed = scanResults.map((row, idx) => ({ row, idx }));
+
+    indexed = indexed.filter(({ row }) => {
+      if (filter === 'ISSUE' && row.status === 'OK') return false;
+      if (filter === 'ERR' && row.status !== 'ERR') return false;
+      if (filter === 'WARN' && row.status !== 'WARN') return false;
+      if (filter === 'OK' && row.status !== 'OK') return false;
+      if (query) {
+        const picked = row.candidates[row.selectedCandidateIdx];
+        const psdText = picked ? `${picked.node.file} ${picked.node.path}`.toLowerCase() : '';
+        if (!row.asset.path.toLowerCase().includes(query) && !psdText.includes(query)) return false;
+      }
+      return true;
+    });
+
+    if (scoreSortMode === 'ASC') {
+      indexed.sort((a, b) => a.row.bestScore - b.row.bestScore);
+    } else if (scoreSortMode === 'DESC') {
+      indexed.sort((a, b) => b.row.bestScore - a.row.bestScore);
+    }
+
+    if (!indexed.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="p-10 text-center text-slate-500">Không có kết quả nào khớp với bộ lọc hiện tại.</td></tr>`;
+      return;
+    }
+
+    const html = indexed.map(({ row, idx }, displayNo) => {
+      const cand = row.candidates[row.selectedCandidateIdx];
+      const score = cand ? cand.score : 0;
+
+      const statusBadge = row.status === 'OK'
+        ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">✅ Có trong PSD</span>`
+        : row.status === 'WARN'
+          ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-950 text-amber-300 border border-amber-800">⚠️ Gần giống</span>`
+          : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-950 text-rose-300 border border-rose-800">❌ Thiếu trong PSD</span>`;
+
+      const barColor = row.status === 'OK' ? 'bg-emerald-500' : (row.status === 'WARN' ? 'bg-amber-500' : 'bg-rose-500');
+
+      const psdCell = cand ? `
+        <div class="flex items-start gap-3">
+          <button onclick="openCompareModal(${idx})" class="w-14 h-14 shrink-0 checker-bg rounded-lg border border-slate-700 hover:border-sky-400 flex items-center justify-center p-1 overflow-hidden transition" title="Bấm để phóng to so sánh">
+            <img src="${cand.node.fp.thumb}" class="max-w-full max-h-full object-contain">
+          </button>
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-1">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${cand.node.type === 'Folder' ? 'bg-sky-950 text-sky-300 border border-sky-800' : 'bg-slate-800 text-slate-300 border border-slate-700'}">${escHtml(cand.node.type)}</span>
+              ${cand.node.hidden ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-950 text-amber-300 border border-amber-800">Đang ẩn</span>' : ''}
+              ${cand.flipped ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-violet-950 text-violet-300 border border-violet-800">Flip X</span>' : ''}
+              <span class="text-[11px] text-slate-400 truncate">${escHtml(cand.node.file)}</span>
+            </div>
+            <div class="text-slate-200 font-medium break-all leading-snug">${escHtml(cand.node.path)}</div>
+            ${row.candidates.length > 1 ? `
+              <div class="flex flex-wrap items-center gap-1 pt-0.5">
+                <span class="text-[10px] text-slate-500">Ứng viên khác:</span>
+                ${row.candidates.map((c, cIdx) => cIdx === row.selectedCandidateIdx ? '' : `
+                  <button onclick="selectCandidate(${idx}, ${cIdx})" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300 transition" title="${escHtml(c.node.file + ' → ' + c.node.path)}">
+                    #${cIdx + 1} (${c.score}%)
+                  </button>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      ` : `<span class="text-slate-500 italic">Chưa có dữ liệu PSD để đối chiếu</span>`;
+
+      return `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="p-3 text-slate-500 font-mono">${displayNo + 1}</td>
+          <td class="p-3">
+            <div class="flex items-center gap-3">
+              <button onclick="openCompareModal(${idx})" class="w-14 h-14 shrink-0 checker-bg rounded-lg border border-slate-700 hover:border-emerald-400 flex items-center justify-center p-1 overflow-hidden transition" title="Bấm để phóng to so sánh">
+                <img src="${row.asset.fp.thumb}" class="max-w-full max-h-full object-contain">
+              </button>
+              <div class="min-w-0">
+                <div class="font-medium text-slate-100 break-all">${escHtml(row.asset.path)}</div>
+                <div class="text-[11px] text-slate-500 mt-0.5">Gốc: ${row.asset.origW}×${row.asset.origH}px <span class="text-slate-600">(không dùng so khớp)</span></div>
+              </div>
+            </div>
+          </td>
+          <td class="p-3 text-center">
+            <div class="font-bold text-sm ${row.status === 'OK' ? 'text-emerald-400' : (row.status === 'WARN' ? 'text-amber-400' : 'text-rose-400')}">${score}%</div>
+            <div class="w-16 mx-auto bg-slate-800 rounded-full h-1.5 mt-1 overflow-hidden">
+              <div class="${barColor} h-1.5" style="width: ${score}%"></div>
+            </div>
+          </td>
+          <td class="p-3">${statusBadge}</td>
+          <td class="p-3">${psdCell}</td>
+          <td class="p-3">
+            <input type="text" value="${escHtml(row.note)}" oninput="updateQaNote(${idx}, this.value)" placeholder="Nhập ghi chú QA..." class="w-full bg-slate-950/70 border border-slate-700 focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none">
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.innerHTML = html;
+  }
+
+  // ==================== 6. NGĂN KÉO KHO HÌNH PSD ====================
+  function togglePsdDrawer() {
+    isDrawerOpen = !isDrawerOpen;
+    const mainCol = document.getElementById('mainTableCol');
+    const drawerCol = document.getElementById('psdTreeCol');
+    if (isDrawerOpen) {
+      mainCol.classList.remove('lg:col-span-12');
+      mainCol.classList.add('lg:col-span-8');
+      drawerCol.classList.remove('hidden');
+      renderPsdGallery();
+    } else {
+      mainCol.classList.remove('lg:col-span-8');
+      mainCol.classList.add('lg:col-span-12');
+      drawerCol.classList.add('hidden');
+    }
+  }
+
+  function renderPsdGallery() {
+    if (!isDrawerOpen) return;
+    const container = document.getElementById('psdGalleryList');
+    if (!psdVisualNodes.length) {
+      container.innerHTML = '<div class="col-span-2 p-6 text-center text-slate-500">Chưa có hình ảnh nào từ PSD.</div>';
+      return;
+    }
+
+    const q = (document.getElementById('psdSearchInput').value || '').trim().toLowerCase();
+    const filter = document.getElementById('psdGalleryFilter').value;
+
+    const list = psdVisualNodes.filter(n => {
+      if (filter === 'MATCHED' && n.matchedCount === 0) return false;
+      if (filter === 'UNMATCHED' && n.matchedCount > 0) return false;
+      if (q && !n.path.toLowerCase().includes(q) && !n.file.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (!list.length) {
+      container.innerHTML = '<div class="col-span-2 p-6 text-center text-slate-500">Không có layer/folder phù hợp.</div>';
+      return;
+    }
+
+    container.innerHTML = list.slice(0, 300).map(n => `
+      <div class="bg-slate-950 border ${n.matchedCount > 0 ? 'border-emerald-800/70' : 'border-slate-800'} rounded-lg p-2 space-y-1.5">
+        <div class="h-20 checker-bg rounded flex items-center justify-center p-1 overflow-hidden cursor-pointer" onclick="openPsdSingleModal(${n.id})">
+          <img src="${n.fp.thumb}" class="max-w-full max-h-full object-contain">
+        </div>
+        <div class="flex flex-wrap items-center gap-1">
+          <span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-sky-300">${escHtml(n.type)}</span>
+          ${n.hidden ? '<span class="px-1 py-0.5 rounded text-[9px] bg-amber-950 text-amber-300">Ẩn</span>' : ''}
+          ${n.matchedCount > 0 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-emerald-950 text-emerald-300">Khớp (${n.matchedCount})</span>` : '<span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400">Chưa khớp</span>'}
+        </div>
+        <div class="text-[11px] text-slate-200 break-all line-clamp-2" title="${escHtml(n.file + ' → ' + n.path)}">${escHtml(n.path)}</div>
+      </div>
+    `).join('') + (list.length > 300 ? `<div class="col-span-2 text-center text-[11px] text-slate-500 py-2">Đang hiển thị 300/${list.length} mục — dùng ô tìm kiếm để thu hẹp.</div>` : '');
+  }
+
+  // ==================== 7. MODAL PHÓNG TO SO SÁNH ====================
+  function openCompareModal(resultIndex) {
+    const row = scanResults[resultIndex];
+    if (!row) return;
+    const cand = row.candidates[row.selectedCandidateIdx];
+    document.getElementById('modalTitle').innerText = `So sánh trực quan • Độ giống: ${row.bestScore}%`;
+
+    const leftHtml = `
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="text-xs font-semibold text-emerald-400">📁 Asset trong Folder / ZIP</div>
+        <div class="h-60 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+          <img src="${row.asset.fp.thumb}" class="max-w-full max-h-full object-contain" style="image-rendering: auto;">
+        </div>
+        <div class="text-xs text-slate-200 break-all">${escHtml(row.asset.path)}</div>
+        <div class="text-[11px] text-slate-500">Kích thước ảnh gốc: ${row.asset.origW}×${row.asset.origH}px • Vùng nội dung: ${row.asset.fp.trimW}×${row.asset.fp.trimH}px</div>
+      </div>
+    `;
+
+    const rightHtml = cand ? `
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="text-xs font-semibold text-sky-400">🎨 Khối hình khớp trong PSD (${escHtml(cand.node.type)}${cand.flipped ? ' • Flip X' : ''})</div>
+        <div class="h-60 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+          <img src="${cand.node.fp.thumb}" class="max-w-full max-h-full object-contain">
+        </div>
+        <div class="text-xs text-slate-200 break-all">${escHtml(cand.node.file)} → ${escHtml(cand.node.path)}</div>
+        <div class="text-[11px] text-slate-500">Vùng nội dung trong PSD: ${cand.node.fp.trimW}×${cand.node.fp.trimH}px${cand.node.hidden ? ' • Layer/Folder đang ẩn' : ''}</div>
+      </div>
+    ` : `
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-center justify-center text-xs text-slate-500">
+        Không tìm thấy hình ảnh ứng viên nào trong PSD.
+      </div>
+    `;
+
+    document.getElementById('modalBody').innerHTML = leftHtml + rightHtml;
+    document.getElementById('compareModal').classList.remove('hidden');
+  }
+
+  function openPsdSingleModal(nodeId) {
+    const node = psdVisualNodes.find(n => n.id === nodeId);
+    if (!node) return;
+    document.getElementById('modalTitle').innerText = `Chi tiết PSD • ${node.type}`;
+    document.getElementById('modalBody').innerHTML = `
+      <div class="md:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="h-72 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+          <img src="${node.fp.thumb}" class="max-w-full max-h-full object-contain">
+        </div>
+        <div class="text-xs text-sky-300 font-semibold">${escHtml(node.file)}</div>
+        <div class="text-xs text-slate-200 break-all">${escHtml(node.path)}</div>
+        <div class="text-[11px] text-slate-500">Vùng nội dung: ${node.fp.trimW}×${node.fp.trimH}px ${node.hidden ? '• Đang ẩn trong PSD' : ''}</div>
+      </div>
+    `;
+    document.getElementById('compareModal').classList.remove('hidden');
+  }
+
+  function closeCompareModal() {
+    document.getElementById('compareModal').classList.add('hidden');
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeCompareModal();
+  });
+
+  // ==================== 8. XUẤT GOOGLE SHEETS & CSV ====================
+  function buildReportRows() {
+    const header = ['STT', 'Asset (Folder/ZIP)', 'Kết quả', 'Độ giống (%)', 'File PSD', 'Layer / Folder khớp trong PSD', 'Ghi chú QA'];
+    const rows = scanResults.map((r, i) => {
+      const cand = r.candidates[r.selectedCandidateIdx];
+      const statusText = r.status === 'OK' ? 'Có trong PSD' : (r.status === 'WARN' ? 'Gần giống' : 'Thiếu trong PSD');
+      const psdFile = cand ? cand.node.file : '';
+      const psdPath = cand ? `[${cand.node.type}${cand.node.hidden ? ' - Ẩn' : ''}${cand.flipped ? ' - FlipX' : ''}] ${cand.node.path}` : '';
+      return [
+        i + 1,
+        r.asset.path,
+        statusText,
+        `${r.bestScore}%`,
+        psdFile,
+        psdPath,
+        r.note || ''
+      ];
+    });
+    return { header, rows };
+  }
+
+  async function copyForSheets() {
+    if (!scanResults.length) return;
+    const { header, rows } = buildReportRows();
+    const cleanCell = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
+    const tsv = [header, ...rows].map(r => r.map(cleanCell).join('\t')).join('\n');
+
+    try {
+      await navigator.clipboard.writeText(tsv);
+      const btn = document.getElementById('copyBtn');
+      const oldText = btn.innerText;
+      btn.innerText = '✅ Đã copy! Dán (Ctrl+V) vào Google Sheets';
+      setTimeout(() => { btn.innerText = oldText; }, 2500);
+    } catch (err) {
+      alert('Trình duyệt chặn truy cập Clipboard tự động. Bạn hãy dùng nút "Tải CSV" bên cạnh nhé!');
+    }
+  }
+
+  function downloadCsv() {
+    if (!scanResults.length) return;
+    const { header, rows } = buildReportRows();
+    const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = '\uFEFF' + [header, ...rows].map(r => r.map(csvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `qa-psd-asset-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ==================== 9. TAB KIỂM TRA TEXT & FONT (FONT BASE + OCR MERGE) ====================
+  function switchMainTab(tabName) {
+    activeMainTab = tabName;
+    const btnVisual = document.getElementById('tabBtnVisual');
+    const btnText = document.getElementById('tabBtnText');
+    const panelVisual = document.getElementById('tabPanelVisual');
+    const panelText = document.getElementById('tabPanelText');
+
+    if (tabName === 'visual') {
+      panelVisual.classList.remove('hidden');
+      panelText.classList.add('hidden');
+      btnVisual.className = 'px-4 py-2 rounded-lg text-xs font-semibold bg-sky-600 text-white shadow transition';
+      btnText.className = 'px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800 transition flex items-center gap-2';
+    } else {
+      panelVisual.classList.add('hidden');
+      panelText.classList.remove('hidden');
+      btnText.className = 'px-4 py-2 rounded-lg text-xs font-semibold bg-sky-600 text-white shadow transition flex items-center gap-2';
+      btnVisual.className = 'px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800 transition';
+      renderTextTab();
+    }
+    updateExportButtonsState();
+  }
+
+  function updateExportButtonsState() {
+    const hasData = activeMainTab === 'visual'
+      ? scanResults.length > 0
+      : (psdTextLayers.length > 0 || psdPixelLayers.length > 0);
+    document.getElementById('copyBtn').disabled = !hasData;
+    document.getElementById('csvBtn').disabled = !hasData;
+  }
+
+  function copyActiveForSheets() {
+    if (activeMainTab === 'visual') return copyForSheets();
+    return copyTextReportForSheets();
+  }
+
+  function exportActiveCsv() {
+    if (activeMainTab === 'visual') return downloadCsv();
+    return downloadTextCsv();
+  }
+
+  function getConfiguredBaseFonts() {
+    const raw = (document.getElementById('fontBaseInput')?.value || '').trim();
+    if (!raw) return [];
+    return raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  }
+
+  function isFontAllowed(fontName, baseFonts) {
+    if (!baseFonts.length) return null; // Chưa cấu hình rule
+    const norm = String(fontName || '').toLowerCase().replace(/[\s_-]+/g, '');
+    return baseFonts.some(base => {
+      const bNorm = base.replace(/[\s_-]+/g, '');
+      return norm.includes(bNorm) || String(fontName || '').toLowerCase().includes(base);
+    });
+  }
+
+  function onFontBaseChange() {
+    const val = document.getElementById('fontBaseInput').value;
+    localStorage.setItem('qa_psd_font_bases', val);
+    renderTextTab();
+  }
+
+  function setFontFilter(fontName) {
+    selectedFontFilter = selectedFontFilter === fontName ? '' : fontName;
+    renderTextTab();
+  }
+
+  function evaluateTextLayerStatus(tLayer, baseFonts) {
+    if (tLayer.missingFontInfo) {
+      return { code: 'BAD_FONT', label: '⚠️ Thiếu thông tin Font' };
+    }
+    if (!baseFonts.length) {
+      return { code: 'OK_TEXT', label: '✅ Text Layer gốc' };
+    }
+    const invalidFonts = tLayer.fonts.filter(f => isFontAllowed(f, baseFonts) === false);
+    if (invalidFonts.length > 0) {
+      return { code: 'BAD_FONT', label: '❌ Sai / Lạ Font Base' };
+    }
+    return { code: 'OK_TEXT', label: '✅ Đúng Font Base' };
+  }
+
+  function evaluatePixelLayerStatus(pLayer) {
+    if (pLayer.dismissed) {
+      return { code: 'PIXEL', label: '🖼️ Đã bỏ qua (Không phải chữ)' };
+    }
+    if (pLayer.ocrResult && pLayer.ocrResult.isMergedText) {
+      return { code: 'MERGED', label: '🚨 Bị Merge chữ (Mất Font Base)' };
+    }
+    if (pLayer.nameSuspect) {
+      return { code: 'MERGED', label: '⚠️ Tên gợi ý Text (Bị Rasterize?)' };
+    }
+    return { code: 'PIXEL', label: '🖼️ Layer ảnh thường' };
+  }
+
+  function dismissPixelSuspect(pixelId) {
+    const p = psdPixelLayers.find(x => x.id === pixelId);
+    if (!p) return;
+    p.dismissed = true;
+    renderTextTab();
+  }
+
+  function formatPathHighlight(fullPath) {
+    const parts = String(fullPath || '').split(' / ');
+    if (parts.length <= 1) {
+      return `<span class="font-bold text-slate-100">${escHtml(fullPath)}</span>`;
+    }
+    const layerName = parts.pop();
+    return `<span class="text-slate-400">${escHtml(parts.join(' / '))} / </span><span class="font-bold text-amber-200 underline decoration-amber-500/40">${escHtml(layerName)}</span>`;
+  }
+
+  function buildFixMessageForRow(r) {
+    const it = r.item;
+    if (r.kind === 'TEXT') {
+      const fList = it.fonts.length ? it.fonts.join(', ') : 'Không rõ font';
+      return `- [${it.file}] ${it.path} -> Sai/thiếu Font Base (đang dùng: ${fList}) => Nhờ đổi lại đúng Font Base.`;
+    }
+    const ocrNote = it.ocrResult?.text ? ` (OCR thấy chữ: "${it.ocrResult.text}")` : '';
+    return `- [${it.file}] ${it.path} -> Layer đang bị merge/rasterize chữ${ocrNote}, mất Font Base => Nhờ tách lại thành Text Layer gốc.`;
+  }
+
+  async function copySingleFixMessage(kind, id, btnEl) {
+    const item = kind === 'TEXT'
+      ? psdTextLayers.find(x => x.id === id)
+      : psdPixelLayers.find(x => x.id === id);
+    if (!item) return;
+    const baseFonts = getConfiguredBaseFonts();
+    const status = kind === 'TEXT' ? evaluateTextLayerStatus(item, baseFonts) : evaluatePixelLayerStatus(item);
+    const msg = buildFixMessageForRow({ kind, item, status });
+    try {
+      await navigator.clipboard.writeText(msg);
+      if (btnEl) {
+        const old = btnEl.innerText;
+        btnEl.innerText = '✅ Đã copy';
+        setTimeout(() => { btnEl.innerText = old; }, 1800);
+      }
+    } catch (_) {
+      alert(msg);
+    }
+  }
+
+  async function copyTextIssuesForArtist() {
+    const issues = getFilteredTextRows().filter(r => r.status.code === 'BAD_FONT' || r.status.code === 'MERGED');
+    if (!issues.length) return;
+    const lines = [
+      'Danh sách layer PSD cần kiểm tra / sửa lại Text & Font:',
+      ...issues.map(buildFixMessageForRow)
+    ];
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      const btn = document.getElementById('copyArtistBtn');
+      const old = btn.innerText;
+      btn.innerText = `✅ Đã copy ${issues.length} lỗi!`;
+      setTimeout(() => { btn.innerText = old; }, 2200);
+    } catch (_) {
+      alert('Trình duyệt chặn Clipboard. Hãy dùng nút "Tải CSV" ở góc trên.');
+    }
+  }
+
+  function getFilteredTextRows() {
+    const includeHidden = document.getElementById('includeHiddenTextChk').checked;
+    const showAllPixel = document.getElementById('showAllPixelChk').checked;
+    const baseFonts = getConfiguredBaseFonts();
+    const rows = [];
+
+    for (const t of psdTextLayers) {
+      if (!includeHidden && t.hidden) continue;
+      const st = evaluateTextLayerStatus(t, baseFonts);
+      rows.push({ kind: 'TEXT', item: t, status: st });
+    }
+
+    for (const p of psdPixelLayers) {
+      if (!includeHidden && p.hidden) continue;
+      const st = evaluatePixelLayerStatus(p);
+      const isSuspect = st.code === 'MERGED';
+      if (isSuspect || showAllPixel) {
+        rows.push({ kind: 'PIXEL', item: p, status: st });
+      }
+    }
+    return rows;
+  }
+
+  function renderTextTab() {
+    const includeHidden = document.getElementById('includeHiddenTextChk').checked;
+    const baseFonts = getConfiguredBaseFonts();
+
+    const activeTexts = psdTextLayers.filter(t => includeHidden || !t.hidden);
+    const activePixels = psdPixelLayers.filter(p => includeHidden || !p.hidden);
+
+    let okFontCount = 0;
+    let badFontCount = 0;
+    const fontCounts = new Map();
+
+    for (const t of activeTexts) {
+      const st = evaluateTextLayerStatus(t, baseFonts);
+      if (st.code === 'BAD_FONT') badFontCount++;
+      else okFontCount++;
+
+      if (t.fonts.length) {
+        t.fonts.forEach(f => fontCounts.set(f, (fontCounts.get(f) || 0) + 1));
+      } else {
+        fontCounts.set('[Thiếu tên font]', (fontCounts.get('[Thiếu tên font]') || 0) + 1);
+      }
+    }
+
+    let mergedSuspectCount = 0;
+    for (const p of activePixels) {
+      if (evaluatePixelLayerStatus(p).code === 'MERGED') mergedSuspectCount++;
+    }
+
+    document.getElementById('tStatTotal').innerText = activeTexts.length;
+    document.getElementById('tStatOk').innerText = okFontCount;
+    document.getElementById('tStatBadFont').innerText = badFontCount;
+    document.getElementById('tStatMerged').innerText = mergedSuspectCount;
+
+    const totalIssues = badFontCount + mergedSuspectCount;
+    const copyArtistBtn = document.getElementById('copyArtistBtn');
+    if (copyArtistBtn) copyArtistBtn.disabled = totalIssues === 0;
+    const badgeEl = document.getElementById('textTabBadge');
+    badgeEl.innerText = totalIssues > 0 ? `${totalIssues} cảnh báo` : `${activeTexts.length} text`;
+    badgeEl.className = totalIssues > 0
+      ? 'px-1.5 py-0.5 rounded-full text-[10px] bg-rose-950 text-rose-300 border border-rose-800'
+      : 'px-1.5 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300';
+
+    // Font Inventory pills
+    const invBox = document.getElementById('fontInventoryBox');
+    document.getElementById('clearFontFilterBtn').classList.toggle('hidden', !selectedFontFilter);
+    if (!fontCounts.size) {
+      invBox.innerHTML = psdVisualNodes.length
+        ? '<span class="text-amber-400">Không tìm thấy Type/Text Layer gốc nào trong PSD (có thể toàn bộ chữ đã bị merge/rasterize!). Hãy thử nút Quét OCR.</span>'
+        : 'Nạp file PSD để thống kê danh sách font.';
+    } else {
+      const sortedFonts = Array.from(fontCounts.entries()).sort((a, b) => b[1] - a[1]);
+      invBox.innerHTML = sortedFonts.map(([fname, cnt]) => {
+        const allowed = fname === '[Thiếu tên font]' ? false : isFontAllowed(fname, baseFonts);
+        const isActive = selectedFontFilter === fname;
+        let cls = 'bg-slate-800 text-slate-200 border-slate-700 hover:border-sky-400';
+        let icon = '🔤';
+        if (allowed === true) {
+          cls = 'bg-emerald-950/70 text-emerald-300 border-emerald-800 hover:border-emerald-400';
+          icon = '✅';
+        } else if (allowed === false) {
+          cls = 'bg-rose-950/70 text-rose-300 border-rose-800 hover:border-rose-400';
+          icon = '❌';
+        }
+        if (isActive) cls += ' ring-2 ring-sky-400';
+        return `<button onclick="setFontFilter('${escHtml(fname).replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition ${cls}">${icon} ${escHtml(fname)} <span class="opacity-75">(${cnt})</span></button>`;
+      }).join('');
+    }
+
+    // Filter table
+    const filter = document.getElementById('textFilterSelect').value;
+    const query = (document.getElementById('textSearchInput').value || '').trim().toLowerCase();
+    const allRows = getFilteredTextRows();
+
+    const filtered = allRows.filter(r => {
+      if (selectedFontFilter) {
+        if (r.kind !== 'TEXT') return false;
+        const hasMatch = selectedFontFilter === '[Thiếu tên font]'
+          ? r.item.missingFontInfo
+          : r.item.fonts.includes(selectedFontFilter);
+        if (!hasMatch) return false;
+      }
+      if (filter === 'ISSUE' && r.status.code !== 'BAD_FONT' && r.status.code !== 'MERGED') return false;
+      if (filter === 'BAD_FONT' && r.status.code !== 'BAD_FONT') return false;
+      if (filter === 'MERGED' && r.status.code !== 'MERGED') return false;
+      if (filter === 'OK_TEXT' && r.status.code !== 'OK_TEXT') return false;
+
+      if (query) {
+        const textStr = r.kind === 'TEXT'
+          ? `${r.item.file} ${r.item.path} ${r.item.text} ${r.item.fonts.join(' ')}`
+          : `${r.item.file} ${r.item.path} ${r.item.ocrResult?.text || ''}`;
+        if (!textStr.toLowerCase().includes(query)) return false;
+      }
+      return true;
+    });
+
+    const tbody = document.getElementById('textResultBody');
+    if (!psdVisualNodes.length && !psdTextLayers.length && !psdPixelLayers.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="p-12 text-center text-slate-500">Nạp file <b>.PSD / .PSB</b> ở trên để kiểm tra danh sách Text Layer, Font Base và phát hiện layer chữ bị merge.</td></tr>`;
+      updateExportButtonsState();
+      return;
+    }
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="p-10 text-center text-slate-500">Không có mục nào khớp với bộ lọc hiện tại. (Nếu nghi có chữ bị merge thành ảnh, bấm <b>🔍 Quét OCR tìm Text bị Merge</b> ở trên).</td></tr>`;
+      updateExportButtonsState();
+      return;
+    }
+
+    tbody.innerHTML = filtered.slice(0, 400).map((r, idx) => {
+      const it = r.item;
+      const thumbHtml = it.thumb
+        ? `<button onclick="openTextDetailModal('${r.kind}', ${it.id})" class="w-14 h-14 checker-bg rounded-lg border border-slate-700 hover:border-sky-400 flex items-center justify-center p-1 overflow-hidden transition"><img src="${it.thumb}" class="max-w-full max-h-full object-contain"></button>`
+        : `<div class="w-14 h-14 rounded-lg bg-slate-800 flex items-center justify-center text-slate-500 text-[10px]">No img</div>`;
+
+      const typeBadge = r.kind === 'TEXT'
+        ? `<span class="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 text-[11px] font-semibold">🔤 Type Layer</span>`
+        : `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-semibold">🖼️ Pixel Layer</span>`;
+
+      const contentHtml = r.kind === 'TEXT'
+        ? `<div class="text-slate-100 whitespace-pre-wrap break-words max-h-20 overflow-y-auto">${escHtml(it.text || '(Rỗng)')}</div>`
+        : (it.ocrResult
+            ? (it.ocrResult.isMergedText
+                ? `<div class="text-amber-300 font-medium break-words">OCR: "${escHtml(it.ocrResult.text)}"</div><div class="text-[10px] text-slate-500">Độ tin cậy OCR: ${Math.round(it.ocrResult.confidence)}%</div>`
+                : `<span class="text-slate-500 italic">OCR: Không phát hiện chữ rõ ràng</span>`)
+            : `<span class="text-slate-500 italic">Chưa quét OCR</span>`);
+
+      const fontHtml = r.kind === 'TEXT'
+        ? `<div class="space-y-1">
+             <div class="flex flex-wrap gap-1">${it.fonts.length ? it.fonts.map(f => {
+               const allowed = isFontAllowed(f, baseFonts);
+               const fCls = allowed === false ? 'bg-rose-950 text-rose-300 border-rose-800' : (allowed === true ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-slate-800 text-sky-200 border-slate-700');
+               return `<span class="px-1.5 py-0.5 rounded border text-[11px] ${fCls}">${escHtml(f)}</span>`;
+             }).join('') : '<span class="text-amber-400">[Không rõ font]</span>'}</div>
+             ${it.sizes.length ? `<div class="text-[11px] text-slate-400">Size: ${it.sizes.join(', ')} px</div>` : ''}
+           </div>`
+        : `<span class="text-rose-300/80 text-[11px]">Mất Font Base (đã thành pixel)</span>`;
+
+      let statusBadge = '';
+      if (r.status.code === 'OK_TEXT') {
+        statusBadge = `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">${r.status.label}</span>`;
+      } else if (r.status.code === 'BAD_FONT') {
+        statusBadge = `
+          <div class="space-y-1.5">
+            <span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-950 text-rose-300 border border-rose-800">${r.status.label}</span>
+            <div>
+              <button onclick="copySingleFixMessage('TEXT', ${it.id}, this)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-rose-200 transition">📋 Copy báo sửa</button>
+            </div>
+          </div>`;
+      } else if (r.status.code === 'MERGED') {
+        statusBadge = `
+          <div class="space-y-1.5">
+            <span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-950 text-amber-300 border border-amber-800">${r.status.label}</span>
+            <div class="flex flex-wrap gap-1">
+              <button onclick="copySingleFixMessage('PIXEL', ${it.id}, this)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-amber-200 transition">📋 Copy báo sửa</button>
+              <button onclick="dismissPixelSuspect(${it.id})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-400 transition" title="Đánh dấu đây là icon/hình vẽ, không phải chữ">✕ Bỏ qua</button>
+            </div>
+          </div>`;
+      } else {
+        statusBadge = `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] bg-slate-800 text-slate-400 border border-slate-700">${r.status.label}</span>`;
+      }
+
+      return `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="p-3 text-slate-500 font-mono">${idx + 1}</td>
+          <td class="p-3">${thumbHtml}</td>
+          <td class="p-3">
+            <div class="flex flex-wrap items-center gap-1 mb-0.5">
+              <span class="text-[11px] text-sky-400 font-medium">${escHtml(it.file)}</span>
+              ${it.hidden ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-950 text-amber-300 border border-amber-800">Đang ẩn</span>' : ''}
+            </div>
+            <div class="break-all leading-snug">${formatPathHighlight(it.path)}</div>
+          </td>
+          <td class="p-3">${typeBadge}</td>
+          <td class="p-3">${contentHtml}</td>
+          <td class="p-3">${fontHtml}</td>
+          <td class="p-3">${statusBadge}</td>
+        </tr>
+      `;
+    }).join('') + (filtered.length > 400 ? `<tr><td colspan="7" class="p-3 text-center text-slate-500">Đang hiển thị 400/${filtered.length} mục — dùng ô tìm kiếm để thu hẹp.</td></tr>` : '');
+
+    updateExportButtonsState();
+  }
+
+  function openTextDetailModal(kind, id) {
+    const item = kind === 'TEXT'
+      ? psdTextLayers.find(x => x.id === id)
+      : psdPixelLayers.find(x => x.id === id);
+    if (!item) return;
+
+    document.getElementById('modalTitle').innerText = kind === 'TEXT' ? 'Chi tiết Type Layer' : 'Chi tiết Pixel Layer (Kiểm tra Merge)';
+    document.getElementById('modalBody').innerHTML = `
+      <div class="md:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="h-64 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+          ${item.thumb ? `<img src="${item.thumb}" class="max-w-full max-h-full object-contain">` : '<span class="text-slate-500 text-xs">Không có preview</span>'}
+        </div>
+        <div class="text-xs text-sky-300 font-semibold">${escHtml(item.file)}</div>
+        <div class="text-xs text-slate-200 break-all">${escHtml(item.path)}</div>
+        ${kind === 'TEXT'
+          ? `<div class="text-xs text-slate-300"><b>Nội dung:</b> ${escHtml(item.text || '(Rỗng)')}</div>
+             <div class="text-xs text-slate-300"><b>Font:</b> ${escHtml(item.fonts.join(', ') || 'Không rõ')} ${item.sizes.length ? `• Size: ${item.sizes.join(', ')}px` : ''}</div>`
+          : `<div class="text-xs text-amber-300"><b>OCR:</b> ${item.ocrResult ? escHtml(item.ocrResult.text || 'Không thấy chữ') : 'Chưa quét OCR'}</div>`}
+      </div>
+    `;
+    document.getElementById('compareModal').classList.remove('hidden');
+  }
+
+  // Tiền xử lý ảnh 2 chế độ (thường + đảo màu) để bắt cả chữ rasterize lẫn chữ trắng bị merge dính vào nền nút tối
+  function prepareOcrCanvasesFromSrc(dataUrl) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = img.height < 64 ? Math.min(3, Math.ceil(64 / img.height)) : 1;
+        const pad = 20;
+        const w = img.width * scale + pad * 2;
+        const h = img.height * scale + pad * 2;
+
+        const rawCanvas = document.createElement('canvas');
+        rawCanvas.width = w;
+        rawCanvas.height = h;
+        const rCtx = rawCanvas.getContext('2d', { willReadFrequently: true });
+        rCtx.imageSmoothingEnabled = true;
+        rCtx.imageSmoothingQuality = 'high';
+        rCtx.drawImage(img, pad, pad, img.width * scale, img.height * scale);
+
+        const srcData = rCtx.getImageData(0, 0, w, h).data;
+        let opaquePixels = 0;
+        let lumSum = 0;
+        const totalContentPx = (img.width * scale) * (img.height * scale);
+
+        const normalCanvas = document.createElement('canvas');
+        normalCanvas.width = w;
+        normalCanvas.height = h;
+        const nCtx = normalCanvas.getContext('2d');
+        const nImg = nCtx.createImageData(w, h);
+
+        const invertedCanvas = document.createElement('canvas');
+        invertedCanvas.width = w;
+        invertedCanvas.height = h;
+        const iCtx = invertedCanvas.getContext('2d');
+        const iImg = iCtx.createImageData(w, h);
+
+        for (let i = 0; i < srcData.length; i += 4) {
+          const a = srcData[i + 3] / 255;
+          const lum = 0.299 * srcData[i] + 0.587 * srcData[i + 1] + 0.114 * srcData[i + 2];
+          if (srcData[i + 3] > 80) {
+            opaquePixels++;
+            lumSum += lum;
+          }
+
+          // Normal grayscale trên nền trắng
+          const gNorm = Math.round(lum * a + 255 * (1 - a));
+          nImg.data[i] = gNorm; nImg.data[i + 1] = gNorm; nImg.data[i + 2] = gNorm; nImg.data[i + 3] = 255;
+
+          // Inverted grayscale trên nền trắng (biến chữ trắng trên nền tối thành chữ đen trên nền trắng)
+          const gInv = Math.round((255 - lum) * a + 255 * (1 - a));
+          iImg.data[i] = gInv; iImg.data[i + 1] = gInv; iImg.data[i + 2] = gInv; iImg.data[i + 3] = 255;
+        }
+
+        nCtx.putImageData(nImg, 0, 0);
+        iCtx.putImageData(iImg, 0, 0);
+
+        const avgLum = opaquePixels > 0 ? (lumSum / opaquePixels) : 0;
+        const hasOpaqueBg = totalContentPx > 0 && (opaquePixels / totalContentPx) > 0.45;
+
+        // Ưu tiên pass phù hợp nhất trước
+        const primary = avgLum > 128 ? invertedCanvas : normalCanvas;
+        const secondary = avgLum > 128 ? normalCanvas : invertedCanvas;
+
+        resolve({ primary, secondary, shouldTrySecondary: hasOpaqueBg || avgLum > 95 });
+      };
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+  }
+
+  function evaluateOcrCandidate(ret, nameSuspect) {
+    const cleanText = String(ret?.data?.text || '').replace(/\s+/g, ' ').trim();
+    const conf = Number(ret?.data?.confidence || 0);
+    // Yêu cầu có ít nhất 1 từ gồm >= 2 ký tự chữ/số (tránh nhiễu kiểu "| - .")
+    const hasWord = /[a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF]{2,}/.test(cleanText);
+    const minConf = nameSuspect ? 36 : 52;
+    return {
+      text: cleanText,
+      confidence: conf,
+      isMergedText: hasWord && conf >= minConf
+    };
+  }
+
+  async function runTextOcrScan() {
+    if (ocrRunning) return;
+    if (!psdPixelLayers.length) {
+      alert('Chưa có Pixel Layer nào trong PSD để quét OCR. Hãy nạp file PSD trước.');
+      return;
+    }
+    if (typeof Tesseract === 'undefined') {
+      alert('Không tải được thư viện Tesseract.js OCR (kiểm tra kết nối mạng).');
+      return;
+    }
+
+    const includeHidden = document.getElementById('includeHiddenTextChk').checked;
+    const targets = psdPixelLayers.filter(p => (includeHidden || !p.hidden) && !p.dismissed);
+    if (!targets.length) {
+      alert('Không có Pixel Layer nào phù hợp để quét OCR.');
+      return;
+    }
+
+    const lang = document.getElementById('ocrLangSelect').value || 'eng';
+    ocrRunning = true;
+    ocrAbort = false;
+    document.getElementById('runOcrBtn').disabled = true;
+    document.getElementById('stopOcrBtn').classList.remove('hidden');
+    setStatus(true, `Đang khởi tạo bộ máy OCR (${lang})...`, 5);
+
+    let worker = null;
+    try {
+      worker = await Tesseract.createWorker(lang);
+
+      for (let i = 0; i < targets.length; i++) {
+        if (ocrAbort) break;
+        const p = targets[i];
+        const pct = Math.round(((i + 1) / targets.length) * 100);
+        setStatus(true, `Đang quét OCR tìm text bị merge (${i + 1}/${targets.length}): ${p.name}`, pct);
+
+        const prepped = await prepareOcrCanvasesFromSrc(p.ocrSrc);
+        if (prepped) {
+          const ret1 = await worker.recognize(prepped.primary);
+          let best = evaluateOcrCandidate(ret1, p.nameSuspect);
+
+          if (!best.isMergedText && prepped.shouldTrySecondary && !ocrAbort) {
+            const ret2 = await worker.recognize(prepped.secondary);
+            const cand2 = evaluateOcrCandidate(ret2, p.nameSuspect);
+            if (cand2.isMergedText || cand2.confidence > best.confidence) {
+              best = cand2;
+            }
+          }
+          p.ocrResult = best;
+        }
+
+        if ((i + 1) % 3 === 0 || i === targets.length - 1) {
+          renderTextTab();
+          await yieldFrame();
+        }
+      }
+    } catch (err) {
+      console.error('Lỗi OCR:', err);
+      alert('Quét OCR gặp lỗi: ' + err.message);
+    } finally {
+      if (worker) {
+        try { await worker.terminate(); } catch (_) {}
+      }
+      ocrRunning = false;
+      document.getElementById('runOcrBtn').disabled = false;
+      document.getElementById('stopOcrBtn').classList.add('hidden');
+      setStatus(false);
+      renderTextTab();
+    }
+  }
+
+  function stopTextOcrScan() {
+    ocrAbort = true;
+  }
+
+  function buildTextReportRows() {
+    const baseFonts = getConfiguredBaseFonts();
+    const header = ['STT', 'File PSD', 'Layer / Folder', 'Loại Layer', 'Nội dung Text / OCR', 'Font', 'Size (px)', 'Trạng thái'];
+    const all = getFilteredTextRows();
+    const rows = all.map((r, i) => {
+      const it = r.item;
+      if (r.kind === 'TEXT') {
+        return [
+          i + 1,
+          it.file,
+          `${it.hidden ? '[Ẩn] ' : ''}${it.path}`,
+          'Type Layer',
+          it.text,
+          it.fonts.join(', ') || '[Không rõ]',
+          it.sizes.join(', '),
+          evaluateTextLayerStatus(it, baseFonts).label
+        ];
+      }
+      return [
+        i + 1,
+        it.file,
+        `${it.hidden ? '[Ẩn] ' : ''}${it.path}`,
+        'Pixel Layer',
+        it.ocrResult?.text ? `[OCR ${Math.round(it.ocrResult.confidence)}%] ${it.ocrResult.text}` : '',
+        'Mất Font Base',
+        '',
+        r.status.label
+      ];
+    });
+    return { header, rows };
+  }
+
+  async function copyTextReportForSheets() {
+    const { header, rows } = buildTextReportRows();
+    if (!rows.length) return;
+    const cleanCell = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
+    const tsv = [header, ...rows].map(r => r.map(cleanCell).join('\t')).join('\n');
+    try {
+      await navigator.clipboard.writeText(tsv);
+      const btn = document.getElementById('copyBtn');
+      const oldText = btn.innerText;
+      btn.innerText = '✅ Đã copy báo cáo Text/Font!';
+      setTimeout(() => { btn.innerText = oldText; }, 2500);
+    } catch (err) {
+      alert('Trình duyệt chặn Clipboard. Hãy dùng nút "Tải CSV" bên cạnh!');
+    }
+  }
+
+  function downloadTextCsv() {
+    const { header, rows } = buildTextReportRows();
+    if (!rows.length) return;
+    const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = '\uFEFF' + [header, ...rows].map(r => r.map(csvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `qa-psd-text-font-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+</script>
+</body>
+</html>
