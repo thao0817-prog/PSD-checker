@@ -40,7 +40,7 @@
     <div>
       <h1 class="text-lg font-bold text-sky-400 flex flex-wrap items-center gap-2">
         <span>👁️ QA Art Tool: Visual PSD vs Asset Checker</span>
-        <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full">Engine v3 • Bỏ qua VFX màu + Blend Mode đầy đủ</span>
+        <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full">Engine v4 • Full Layer Style (GrFl/SoFi/FrFX/DrSh) + Divide Blend</span>
       </h1>
       <p class="text-xs text-slate-400 mt-0.5">Kiểm tra xem toàn bộ asset trong Folder / ZIP đã đầy đủ trong PSD chưa bằng nhận diện hình ảnh trực quan</p>
     </div>
@@ -179,15 +179,15 @@
           </label>
           <div class="flex items-center gap-1.5 text-xs text-slate-300">
             <span>Chế độ:</span>
-            <select id="matchModeSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs" title="Mặc định ưu tiên khớp đúng hình dáng, icon & chữ — không bị sai bởi lớp VFX màu, đổi độ sáng hoặc trạng thái hover/pressed/disabled">
-              <option value="shape_struct" selected>Hình ảnh &amp; Nét (Bỏ qua VFX màu)</option>
-              <option value="strict_color">Kiểm tra cả màu gốc (Chặt chẽ)</option>
+            <select id="matchModeSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs" title="Mặc định đối chiếu đúng phần nhìn (Hình dáng + Màu sắc + Nét) sau khi render đầy đủ Layer Style & Blend Mode của PSD">
+              <option value="visual_color" selected>Trực quan (Hình + Màu + Nét)</option>
+              <option value="shape_struct">Ưu tiên Hình &amp; Nét (Ít nhạy màu)</option>
             </select>
           </div>
           <div class="flex items-center gap-1.5 text-xs text-slate-300">
             <span>Ngưỡng khớp:</span>
             <select id="thresholdSelect" onchange="applyThresholdChange()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs">
-              <option value="78" selected>78% (Khuyên dùng)</option>
+              <option value="78" selected>78% (Tiêu chuẩn)</option>
               <option value="70">70% (Nới lỏng hiệu ứng/bóng)</option>
               <option value="62">62% (Rất thoáng)</option>
               <option value="86">86% (Chặt chẽ)</option>
@@ -440,6 +440,7 @@
   let currentModalResultIdx = -1;
   let currentModalViewMode = 'side'; // 'side' | 'overlay' | 'diff'
   let currentModalOverlayAlpha = 50;
+  let currentPsdGlobalLight = 120;
 
   // Khôi phục danh sách Font Base & từ khóa bỏ qua OCR đã lưu
   (function initFontBaseStorage() {
@@ -862,8 +863,8 @@
     const rot = opts.rot || 0; // 0: 0°, 1: 90° CW, 2: 180°, 3: 270° CW
     const dx = opts.dx || 0;
     const dy = opts.dy || 0;
-    const mode = opts.mode || 'shape_struct'; // 'shape_struct' | 'strict_color'
-    const ignoreVfx = mode !== 'strict_color';
+    const mode = opts.mode || 'visual_color'; // 'visual_color' | 'shape_struct'
+    const ignoreVfx = mode === 'shape_struct';
 
     const a = sigA.sig;
     const b = sigB.sig;
@@ -1069,26 +1070,23 @@
     let structSim;
     let wShape, wColor, wStruct, wHist;
     if (ignoreVfx) {
-      // MẶC ĐỊNH: Ưu tiên tuyệt đối Hình dáng + Đường nét + Cấu trúc; Màu chỉ làm phụ trợ phân biệt ứng viên trùng dáng
+      // Chế độ phụ: Ưu tiên Hình dáng + Đường nét (ít nhạy màu)
       wShape = 0.36 * (1 - opaqueFactor);
       wColor = 0.06 + 0.05 * opaqueFactor;
       wHist = 0.02 + 0.03 * opaqueFactor;
       wStruct = 1 - wShape - wColor - wHist;
-      if (bothFlat) {
-        // 2 mảng trơn -> dùng Hình dáng + viền ngoài (edgeMagCos) + Màu nhẹ
-        structSim = edgeMagCos * 0.55 + colorSim * 0.35 + histSim * 0.10;
-      } else {
-        structSim = edgeSim * 0.72 + lumZNCC * 0.28;
-      }
+      structSim = bothFlat
+        ? (edgeMagCos * 0.55 + colorSim * 0.35 + histSim * 0.10)
+        : (edgeSim * 0.72 + lumZNCC * 0.28);
     } else {
-      // Chế độ kiểm tra cả màu gốc chặt chẽ
-      wShape = 0.26 * (1 - opaqueFactor);
-      wColor = 0.30 + 0.10 * opaqueFactor;
-      wHist = 0.10 + 0.05 * opaqueFactor;
+      // MẶC ĐỊNH: Trực quan (Hình dáng + Màu sắc + Đường nét + Cấu trúc) đúng theo phần nhìn của Photoshop
+      wShape = 0.28 * (1 - opaqueFactor);
+      wColor = 0.28 + 0.12 * opaqueFactor;
+      wHist = 0.08 + 0.06 * opaqueFactor;
       wStruct = 1 - wShape - wColor - wHist;
       structSim = bothFlat
-        ? (edgeMagCos * 0.35 + colorSim * 0.45 + histSim * 0.20)
-        : (edgeSim * 0.52 + lumZNCC * 0.48);
+        ? (edgeMagCos * 0.38 + colorSim * 0.44 + histSim * 0.18)
+        : (edgeSim * 0.58 + lumZNCC * 0.42);
     }
 
     let baseSim = shapeIoU * wShape + colorSim * wColor + structSim * wStruct + histSim * wHist;
@@ -1187,57 +1185,448 @@
     return out;
   }
 
-  // Áp dụng solidFill effect đơn giản nếu PSD layer có BẬT rõ ràng Color Overlay (ef.enabled === true)
-  function applySimpleEffects(canvas, node) {
-    if (!canvas || !node.effects || !node.effects.solidFill) return canvas;
-    const list = Array.isArray(node.effects.solidFill) ? node.effects.solidFill : [node.effects.solidFill];
-    const active = list.filter(ef => ef && ef.enabled === true && ef.color && typeof ef.color.r === 'number');
-    if (!active.length) return canvas;
+  // ==================== XỬ LÝ PSD: CUSTOM BLEND MODES + LAYER/FOLDER STYLES (lfx2 & lfxs) ====================
+  const CUSTOM_BLEND_MODES = new Set([
+    'divide', 'linear dodge', 'add', 'color dodge', 'color burn',
+    'linear burn', 'vivid light', 'linear light', 'pin light', 'hard mix', 'subtract'
+  ]);
 
-    let cur = canvas;
-    for (const ef of active) {
-      const op = typeof ef.opacity === 'number' ? ef.opacity : 1;
-      if (op <= 0.01) continue;
-      const c = document.createElement('canvas');
-      c.width = cur.width;
-      c.height = cur.height;
-      const ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(cur, 0, 0);
-      const bm = BLEND_MODE_MAP[ef.blendMode || 'normal'] || 'source-over';
-      const fillStr = `rgb(${Math.round(ef.color.r)}, ${Math.round(ef.color.g)}, ${Math.round(ef.color.b)})`;
-      if (bm === 'source-over') {
-        ctx.globalCompositeOperation = 'source-atop';
-        ctx.globalAlpha = op;
-        ctx.fillStyle = fillStr;
-        ctx.fillRect(0, 0, c.width, c.height);
-      } else {
-        const origAlphaImg = ctx.getImageData(0, 0, c.width, c.height).data;
-        ctx.globalCompositeOperation = bm;
-        ctx.globalAlpha = op;
-        ctx.fillStyle = fillStr;
-        ctx.fillRect(0, 0, c.width, c.height);
-        const blended = ctx.getImageData(0, 0, c.width, c.height);
-        for (let i = 3; i < blended.data.length; i += 4) blended.data[i] = origAlphaImg[i];
-        ctx.putImageData(blended, 0, 0);
-      }
-      cur = c;
+  function normalizeBlendModeName(bm) {
+    return String(bm || 'normal').trim().toLowerCase();
+  }
+
+  function applyBlendChannel(d, s, mode) {
+    switch (mode) {
+      case 'divide':
+        if (s <= 0.0001) return d > 0.0001 ? 1 : 0;
+        return Math.min(1, d / s);
+      case 'linear dodge':
+      case 'add':
+        return Math.min(1, d + s);
+      case 'color dodge':
+        if (s >= 0.9999) return 1;
+        return Math.min(1, d / (1 - s));
+      case 'color burn':
+        if (s <= 0.0001) return 0;
+        return Math.max(0, 1 - (1 - d) / s);
+      case 'linear burn':
+        return Math.max(0, d + s - 1);
+      case 'vivid light':
+        if (s <= 0.5) {
+          const s2 = s * 2;
+          return s2 <= 0.0001 ? 0 : Math.max(0, 1 - (1 - d) / s2);
+        } else {
+          const s2 = (s - 0.5) * 2;
+          return s2 >= 0.9999 ? 1 : Math.min(1, d / (1 - s2));
+        }
+      case 'linear light':
+        return Math.max(0, Math.min(1, d + 2 * s - 1));
+      case 'pin light':
+        return s <= 0.5 ? Math.min(d, 2 * s) : Math.max(d, 2 * (s - 0.5));
+      case 'hard mix':
+        return (d + s) >= 1 ? 1 : 0;
+      case 'subtract':
+        return Math.max(0, d - s);
+      default:
+        return s;
     }
-    return cur;
+  }
+
+  // Blend pixel-chính-xác chuẩn Photoshop cho các blend mode mà Canvas 2D không có sẵn (đặc biệt 'divide' / fdiv!)
+  function compositeWithCustomBlend(dstCtx, cw, ch, srcCanvas, dx, dy, dw, dh, blendMode, opacity, preserveDstAlpha) {
+    const srcLayer = document.createElement('canvas');
+    srcLayer.width = cw;
+    srcLayer.height = ch;
+    const sCtx = srcLayer.getContext('2d', { willReadFrequently: true });
+    sCtx.imageSmoothingEnabled = true;
+    sCtx.imageSmoothingQuality = 'high';
+    sCtx.drawImage(srcCanvas, dx, dy, dw, dh);
+
+    const dstImg = dstCtx.getImageData(0, 0, cw, ch);
+    const srcImg = sCtx.getImageData(0, 0, cw, ch);
+    const dd = dstImg.data;
+    const sd = srcImg.data;
+    const bm = normalizeBlendModeName(blendMode);
+    const op = Math.max(0, Math.min(1, opacity));
+
+    for (let i = 0; i < dd.length; i += 4) {
+      const sa = (sd[i + 3] / 255) * op;
+      if (sa <= 0.001) continue;
+      const da = dd[i + 3] / 255;
+      if (preserveDstAlpha && da <= 0.001) continue;
+
+      const sr = sd[i] / 255, sg = sd[i + 1] / 255, sb = sd[i + 2] / 255;
+      const dr = dd[i] / 255, dg = dd[i + 1] / 255, db = dd[i + 2] / 255;
+
+      const br = applyBlendChannel(dr, sr, bm);
+      const bg = applyBlendChannel(dg, sg, bm);
+      const bb = applyBlendChannel(db, sb, bm);
+
+      if (preserveDstAlpha) {
+        // Porter-Duff source-atop với công thức blend tùy biến (giữ nguyên alpha base!)
+        dd[i]     = Math.round((dr * (1 - sa) + br * sa) * 255);
+        dd[i + 1] = Math.round((dg * (1 - sa) + bg * sa) * 255);
+        dd[i + 2] = Math.round((db * (1 - sa) + bb * sa) * 255);
+      } else {
+        const outA = sa + da * (1 - sa);
+        if (outA <= 0.001) continue;
+        const or = ((1 - sa) * da * dr + sa * (1 - da) * sr + sa * da * br) / outA;
+        const og = ((1 - sa) * da * dg + sa * (1 - da) * sg + sa * da * bg) / outA;
+        const ob = ((1 - sa) * da * db + sa * (1 - da) * sb + sa * da * bb) / outA;
+        dd[i]     = Math.round(Math.max(0, Math.min(1, or)) * 255);
+        dd[i + 1] = Math.round(Math.max(0, Math.min(1, og)) * 255);
+        dd[i + 2] = Math.round(Math.max(0, Math.min(1, ob)) * 255);
+        dd[i + 3] = Math.round(Math.max(0, Math.min(1, outA)) * 255);
+      }
+    }
+    dstCtx.putImageData(dstImg, 0, 0);
+  }
+
+  function drawCanvasWithBlendMode(dstCtx, cw, ch, srcCanvas, dx, dy, dw, dh, blendMode, opacity, preserveDstAlpha = false) {
+    const rawBm = normalizeBlendModeName(blendMode);
+    if (CUSTOM_BLEND_MODES.has(rawBm)) {
+      compositeWithCustomBlend(dstCtx, cw, ch, srcCanvas, dx, dy, dw, dh, rawBm, opacity, preserveDstAlpha);
+      return;
+    }
+    const cssBm = BLEND_MODE_MAP[rawBm] || 'source-over';
+    if (preserveDstAlpha) {
+      if (cssBm === 'source-over') {
+        dstCtx.save();
+        dstCtx.globalAlpha = opacity;
+        dstCtx.globalCompositeOperation = 'source-atop';
+        dstCtx.drawImage(srcCanvas, dx, dy, dw, dh);
+        dstCtx.restore();
+      } else {
+        const origAlpha = dstCtx.getImageData(0, 0, cw, ch).data;
+        const tmp = document.createElement('canvas');
+        tmp.width = cw; tmp.height = ch;
+        const tCtx = tmp.getContext('2d', { willReadFrequently: true });
+        tCtx.putImageData(new ImageData(new Uint8ClampedArray(origAlpha), cw, ch), 0, 0);
+        tCtx.globalAlpha = opacity;
+        tCtx.globalCompositeOperation = cssBm;
+        tCtx.drawImage(srcCanvas, dx, dy, dw, dh);
+        const blended = tCtx.getImageData(0, 0, cw, ch);
+        const bd = blended.data;
+        for (let i = 3; i < bd.length; i += 4) bd[i] = origAlpha[i];
+        dstCtx.putImageData(blended, 0, 0);
+      }
+    } else {
+      dstCtx.save();
+      dstCtx.globalAlpha = opacity;
+      dstCtx.globalCompositeOperation = cssBm;
+      dstCtx.drawImage(srcCanvas, dx, dy, dw, dh);
+      dstCtx.restore();
+    }
+  }
+
+  function parsePsdColor(col) {
+    if (!col || typeof col !== 'object') return null;
+    if (typeof col.r === 'number' && typeof col.g === 'number' && typeof col.b === 'number') {
+      return {
+        r: Math.max(0, Math.min(255, Math.round(col.r))),
+        g: Math.max(0, Math.min(255, Math.round(col.g))),
+        b: Math.max(0, Math.min(255, Math.round(col.b)))
+      };
+    }
+    if (typeof col.k === 'number') {
+      const v = Math.max(0, Math.min(255, Math.round(col.k)));
+      return { r: v, g: v, b: v };
+    }
+    return null;
+  }
+
+  function toEffectArray(val) {
+    if (!val) return [];
+    return Array.isArray(val) ? val : [val];
+  }
+
+  function hasActiveEffects(node) {
+    const efs = node && node.effects;
+    if (!efs || efs.disabled) return false;
+    const keys = ['solidFill', 'gradientOverlay', 'innerGlow', 'innerShadow', 'stroke', 'dropShadow'];
+    return keys.some(k => toEffectArray(efs[k]).some(ef => ef && ef.enabled === true));
+  }
+
+  function createGradientCanvas(w, h, gradDef) {
+    const gc = document.createElement('canvas');
+    gc.width = w; gc.height = h;
+    const ctx = gc.getContext('2d');
+    const g = gradDef.gradient || {};
+    const stops = Array.isArray(g.colorStops) ? g.colorStops : [];
+    if (!stops.length) return null;
+
+    const angleDeg = typeof gradDef.angle === 'number' ? gradDef.angle : 90;
+    const rad = (angleDeg * Math.PI) / 180;
+    const dx = Math.cos(rad);
+    const dy = -Math.sin(rad); // Photoshop: 90° hướng lên trên
+    const scaleFactor = (typeof gradDef.scale === 'number' && gradDef.scale > 0.05) ? gradDef.scale : 1;
+    const halfLen = (Math.abs(w * dx) + Math.abs(h * dy)) * 0.5 * scaleFactor;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+
+    let canvasGrad;
+    if (gradDef.type === 'radial') {
+      canvasGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, halfLen));
+    } else {
+      canvasGrad = ctx.createLinearGradient(cx - dx * halfLen, cy - dy * halfLen, cx + dx * halfLen, cy + dy * halfLen);
+    }
+
+    const opStops = Array.isArray(g.opacityStops) ? g.opacityStops : [];
+    const evalOpacity = (loc) => {
+      if (!opStops.length) return 1;
+      const norm = opStops.map(s => ({
+        l: (s.location > 1 ? s.location / 4096 : (s.location ?? 0)),
+        o: typeof s.opacity === 'number' ? (s.opacity > 1 ? s.opacity / 100 : s.opacity) : 1
+      })).sort((a, b) => a.l - b.l);
+      if (loc <= norm[0].l) return norm[0].o;
+      if (loc >= norm[norm.length - 1].l) return norm[norm.length - 1].o;
+      for (let i = 0; i < norm.length - 1; i++) {
+        if (loc >= norm[i].l && loc <= norm[i + 1].l) {
+          const span = Math.max(0.0001, norm[i + 1].l - norm[i].l);
+          const t = (loc - norm[i].l) / span;
+          return norm[i].o * (1 - t) + norm[i + 1].o * t;
+        }
+      }
+      return 1;
+    };
+
+    const normStops = stops.map(s => {
+      const c = parsePsdColor(s.color) || { r: 255, g: 255, b: 255 };
+      let l = typeof s.location === 'number' ? (s.location > 1 ? s.location / 4096 : s.location) : 0;
+      l = Math.max(0, Math.min(1, l));
+      if (gradDef.reverse) l = 1 - l;
+      return { c, l };
+    }).sort((a, b) => a.l - b.l);
+
+    if (gradDef.type === 'reflected') {
+      const mirrored = [];
+      for (const s of normStops) mirrored.push({ c: s.c, l: 0.5 - s.l * 0.5 });
+      for (const s of normStops) mirrored.push({ c: s.c, l: 0.5 + s.l * 0.5 });
+      mirrored.sort((a, b) => a.l - b.l);
+      for (const s of mirrored) {
+        const op = Math.max(0, Math.min(1, evalOpacity(s.l)));
+        canvasGrad.addColorStop(s.l, `rgba(${s.c.r},${s.c.g},${s.c.b},${op})`);
+      }
+    } else {
+      for (const s of normStops) {
+        const op = Math.max(0, Math.min(1, evalOpacity(s.l)));
+        canvasGrad.addColorStop(s.l, `rgba(${s.c.r},${s.c.g},${s.c.b},${op})`);
+      }
+    }
+
+    ctx.fillStyle = canvasGrad;
+    ctx.fillRect(0, 0, w, h);
+    return gc;
+  }
+
+  function createTintedSilhouette(srcCanvas, fillStyleOrColor) {
+    const sc = document.createElement('canvas');
+    sc.width = srcCanvas.width;
+    sc.height = srcCanvas.height;
+    const ctx = sc.getContext('2d');
+    ctx.drawImage(srcCanvas, 0, 0);
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = fillStyleOrColor;
+    ctx.fillRect(0, 0, sc.width, sc.height);
+    return sc;
+  }
+
+  // Áp dụng Layer Styles chuẩn Photoshop cho CẢ Layer (lfx2) lẫn Folder (lfxs):
+  // SoFi (Color Overlay), GrFl (Gradient Overlay), FrFX (Stroke), DrSh (Drop Shadow)
+  function applyLayerEffects(canvas, node, globalLightAngle = 120) {
+    if (!canvas || !hasActiveEffects(node)) {
+      return { canvas, padL: 0, padT: 0, padR: 0, padB: 0 };
+    }
+    const efs = node.effects;
+    let cur = canvas;
+    const cw = cur.width;
+    const ch = cur.height;
+
+    // 1. Overlays bên trong alpha gốc: Gradient Overlay (GrFl) & Solid Fill / Color Overlay (SoFi)
+    const activeGrads = toEffectArray(efs.gradientOverlay).filter(ef => ef && ef.enabled === true);
+    const activeFills = toEffectArray(efs.solidFill).filter(ef => ef && ef.enabled === true && parsePsdColor(ef.color));
+
+    if (activeGrads.length || activeFills.length) {
+      const ov = document.createElement('canvas');
+      ov.width = cw; ov.height = ch;
+      const oCtx = ov.getContext('2d', { willReadFrequently: true });
+      oCtx.drawImage(cur, 0, 0);
+
+      for (const gf of activeGrads) {
+        const op = typeof gf.opacity === 'number' ? Math.max(0, Math.min(1, gf.opacity)) : 1;
+        if (op <= 0.01) continue;
+        const gc = createGradientCanvas(cw, ch, gf);
+        if (gc) {
+          drawCanvasWithBlendMode(oCtx, cw, ch, gc, 0, 0, cw, ch, gf.blendMode || 'normal', op, true);
+        }
+      }
+
+      for (const sf of activeFills) {
+        const op = typeof sf.opacity === 'number' ? Math.max(0, Math.min(1, sf.opacity)) : 1;
+        if (op <= 0.01) continue;
+        const col = parsePsdColor(sf.color);
+        if (!col) continue;
+        const fc = document.createElement('canvas');
+        fc.width = cw; fc.height = ch;
+        const fCtx = fc.getContext('2d');
+        fCtx.fillStyle = `rgb(${col.r},${col.g},${col.b})`;
+        fCtx.fillRect(0, 0, cw, ch);
+        drawCanvasWithBlendMode(oCtx, cw, ch, fc, 0, 0, cw, ch, sf.blendMode || 'normal', op, true);
+      }
+      cur = ov;
+    }
+
+    // 1b. Inner Glow & Inner Shadow (xấp xỉ: làm mờ phần nằm NGOÀI hình rồi chỉ giữ phần đè vào trong)
+    const inner = [
+      ...toEffectArray(efs.innerGlow).map(ef => ({ ef, isShadow: false })),
+      ...toEffectArray(efs.innerShadow).map(ef => ({ ef, isShadow: true }))
+    ].filter(x => x.ef && x.ef.enabled === true && parsePsdColor(x.ef.color));
+    if (inner.length) {
+      const base = document.createElement('canvas');
+      base.width = cw; base.height = ch;
+      const bCtx = base.getContext('2d', { willReadFrequently: true });
+      bCtx.drawImage(cur, 0, 0);
+      const px = v => (v && typeof v.value === 'number') ? v.value : (typeof v === 'number' ? v : 0);
+      for (const { ef, isShadow } of inner) {
+        const op = typeof ef.opacity === 'number' ? Math.max(0, Math.min(1, ef.opacity)) : 0.75;
+        const blur = Math.min(40, px(ef.size));
+        const dist = isShadow ? Math.min(60, px(ef.distance)) : 0;
+        const angle = (ef.useGlobalLight ? globalLightAngle : (ef.angle ?? 120)) * Math.PI / 180;
+        const col = parsePsdColor(ef.color);
+        const pad = Math.ceil(blur + dist) + 2;
+        const inv = document.createElement('canvas');
+        inv.width = cw + pad * 2; inv.height = ch + pad * 2;
+        const iCtx = inv.getContext('2d');
+        iCtx.fillStyle = `rgb(${col.r},${col.g},${col.b})`;
+        iCtx.fillRect(0, 0, inv.width, inv.height);
+        iCtx.globalCompositeOperation = 'destination-out';
+        iCtx.drawImage(canvas, pad, pad);
+        const layer = document.createElement('canvas');
+        layer.width = cw; layer.height = ch;
+        const lCtx = layer.getContext('2d');
+        lCtx.filter = blur > 0 ? `blur(${blur / 2}px)` : 'none';
+        lCtx.drawImage(inv, -pad - Math.cos(angle) * dist, -pad + Math.sin(angle) * dist);
+        drawCanvasWithBlendMode(bCtx, cw, ch, layer, 0, 0, cw, ch, ef.blendMode || 'normal', op, true);
+      }
+      cur = base;
+    }
+
+    // 2. Stroke (FrFX) — Outside / Center / Inside (mở rộng padding để KHÔNG bị cắt viền đen!)
+    let padL = 0, padT = 0, padR = 0, padB = 0;
+    const activeStrokes = toEffectArray(efs.stroke).filter(ef => {
+      if (!ef || ef.enabled !== true) return false;
+      const sz = ef.size && typeof ef.size.value === 'number' ? ef.size.value : (typeof ef.size === 'number' ? ef.size : 0);
+      return sz > 0.25;
+    });
+
+    if (activeStrokes.length) {
+      for (const st of activeStrokes) {
+        const op = typeof st.opacity === 'number' ? Math.max(0, Math.min(1, st.opacity)) : 1;
+        if (op <= 0.01) continue;
+        const rawSize = st.size && typeof st.size.value === 'number' ? st.size.value : (typeof st.size === 'number' ? st.size : 0);
+        const r = Math.min(40, Math.max(1, rawSize));
+        const pos = String(st.position || 'outside').toLowerCase();
+        const outerR = pos === 'inside' ? 0 : (pos === 'center' ? Math.ceil(r * 0.5) : Math.ceil(r));
+        const col = parsePsdColor(st.color) || { r: 0, g: 0, b: 0 };
+        const sil = createTintedSilhouette(cur, `rgb(${col.r},${col.g},${col.b})`);
+
+        const nw = cur.width + outerR * 2;
+        const nh = cur.height + outerR * 2;
+        if (nw > MAX_COMP_DIM || nh > MAX_COMP_DIM) continue;
+
+        const out = document.createElement('canvas');
+        out.width = nw; out.height = nh;
+        const oCtx = out.getContext('2d');
+
+        if (outerR > 0 && pos !== 'inside') {
+          // Stamp vòng tròn đều để tạo viền Stroke sắc nét
+          const steps = Math.max(12, Math.min(36, Math.round(outerR * 6)));
+          oCtx.save();
+          oCtx.globalAlpha = op;
+          const rings = outerR > 2.5 ? [outerR, outerR * 0.55] : [outerR];
+          for (const rr of rings) {
+            for (let a = 0; a < steps; a++) {
+              const ang = (a / steps) * Math.PI * 2;
+              oCtx.drawImage(sil, Math.round(outerR + Math.cos(ang) * rr), Math.round(outerR + Math.sin(ang) * rr));
+            }
+          }
+          oCtx.restore();
+          oCtx.drawImage(cur, outerR, outerR);
+          padL += outerR; padT += outerR; padR += outerR; padB += outerR;
+        } else {
+          oCtx.drawImage(cur, 0, 0);
+        }
+        cur = out;
+      }
+    }
+
+    // 3. Drop Shadow (DrSh)
+    const activeShadows = toEffectArray(efs.dropShadow).filter(ef => ef && ef.enabled === true && parsePsdColor(ef.color));
+    if (activeShadows.length) {
+      for (const sh of activeShadows) {
+        const op = typeof sh.opacity === 'number' ? Math.max(0, Math.min(1, sh.opacity)) : 0.75;
+        if (op <= 0.01) continue;
+        const col = parsePsdColor(sh.color);
+        const angle = (sh.useGlobalLight && typeof globalLightAngle === 'number') ? globalLightAngle : (typeof sh.angle === 'number' ? sh.angle : 120);
+        const distVal = sh.distance && typeof sh.distance.value === 'number' ? sh.distance.value : (typeof sh.distance === 'number' ? sh.distance : 0);
+        const sizeVal = sh.size && typeof sh.size.value === 'number' ? sh.size.value : (typeof sh.size === 'number' ? sh.size : 0);
+        const dist = Math.min(60, Math.max(0, distVal));
+        const blur = Math.min(40, Math.max(0, sizeVal));
+        const rad = (angle * Math.PI) / 180;
+        const sx = -Math.cos(rad) * dist;
+        const sy = Math.sin(rad) * dist;
+        const exL = Math.max(0, Math.ceil(blur * 1.2 - sx));
+        const exR = Math.max(0, Math.ceil(blur * 1.2 + sx));
+        const exT = Math.max(0, Math.ceil(blur * 1.2 - sy));
+        const exB = Math.max(0, Math.ceil(blur * 1.2 + sy));
+
+        const nw = cur.width + exL + exR;
+        const nh = cur.height + exT + exB;
+        if (nw > MAX_COMP_DIM || nh > MAX_COMP_DIM) continue;
+
+        const out = document.createElement('canvas');
+        out.width = nw; out.height = nh;
+        const oCtx = out.getContext('2d');
+        oCtx.save();
+        oCtx.globalAlpha = op;
+        oCtx.shadowColor = `rgb(${col.r},${col.g},${col.b})`;
+        oCtx.shadowBlur = blur;
+        oCtx.shadowOffsetX = sx;
+        oCtx.shadowOffsetY = sy;
+        oCtx.drawImage(cur, exL, exT);
+        oCtx.restore();
+        oCtx.drawImage(cur, exL, exT);
+
+        padL += exL; padT += exT; padR += exR; padB += exB;
+        cur = out;
+      }
+    }
+
+    return { canvas: cur, padL, padT, padR, padB };
+  }
+
+  // Giữ tương thích tên cũ
+  function applySimpleEffects(canvas, node) {
+    return applyLayerEffects(canvas, node);
   }
 
   function getProcessedLayerCanvas(node) {
-    if (node.__cachedCanvas !== undefined) return node.__cachedCanvas;
+    if (node.__cachedResult !== undefined) return node.__cachedResult;
     if (!node.canvas || node.canvas.width <= 0 || node.canvas.height <= 0) {
-      node.__cachedCanvas = null;
+      node.__cachedResult = null;
       return null;
     }
-    let c = applyLayerMaskToCanvas(node);
-    c = applySimpleEffects(c, node);
-    node.__cachedCanvas = c;
-    return c;
+    const masked = applyLayerMaskToCanvas(node);
+    const fxRes = applyLayerEffects(masked, node, currentPsdGlobalLight);
+    const left = (node.left ?? 0) - fxRes.padL;
+    const top = (node.top ?? 0) - fxRes.padT;
+    const right = (node.right ?? ((node.left ?? 0) + masked.width)) + fxRes.padR;
+    const bottom = (node.bottom ?? ((node.top ?? 0) + masked.height)) + fxRes.padB;
+    node.__cachedResult = { canvas: fxRes.canvas, left, top, right, bottom };
+    return node.__cachedResult;
   }
 
-  // Vẽ 1 nhóm clipping (base + mảng clipped layers) lên canvas có giữ đúng Blend Mode & không nhân đôi Alpha
+  // Vẽ 1 nhóm clipping (base + mảng clipped layers) với Blend Mode pixel-chính-xác & không nhân đôi Alpha
   function renderClippingStack(base, clipLayers) {
     const bw = Math.max(1, Math.round(base.right - base.left));
     const bh = Math.max(1, Math.round(base.bottom - base.top));
@@ -1253,50 +1642,23 @@
     cCtx.imageSmoothingQuality = 'high';
     cCtx.drawImage(base.canvas, 0, 0, cw, ch);
 
-    let cachedOrigAlpha = null;
-
     for (let k = 0; k < clipLayers.length; k++) {
       const cl = clipLayers[k];
-      const bm = BLEND_MODE_MAP[cl.blendMode || 'normal'] || 'source-over';
       const dx = (cl.left - base.left) * scale;
       const dy = (cl.top - base.top) * scale;
       const dw = Math.max(1, (cl.right - cl.left) * scale);
       const dh = Math.max(1, (cl.bottom - cl.top) * scale);
-
-      if (bm === 'source-over') {
-        cCtx.save();
-        cCtx.globalAlpha = cl.opacity;
-        cCtx.globalCompositeOperation = 'source-atop';
-        cCtx.drawImage(cl.canvas, dx, dy, dw, dh);
-        cCtx.restore();
-      } else {
-        if (!cachedOrigAlpha) {
-          cachedOrigAlpha = cCtx.getImageData(0, 0, cw, ch).data.slice();
-        }
-        const tmp = document.createElement('canvas');
-        tmp.width = cw;
-        tmp.height = ch;
-        const tCtx = tmp.getContext('2d', { willReadFrequently: true });
-        tCtx.drawImage(clipCanvas, 0, 0);
-        tCtx.globalAlpha = cl.opacity;
-        tCtx.globalCompositeOperation = bm;
-        tCtx.drawImage(cl.canvas, dx, dy, dw, dh);
-        const blended = tCtx.getImageData(0, 0, cw, ch);
-        const bd = blended.data;
-        for (let i = 3; i < bd.length; i += 4) bd[i] = cachedOrigAlpha[i];
-        cCtx.putImageData(blended, 0, 0);
-      }
+      drawCanvasWithBlendMode(cCtx, cw, ch, cl.canvas, dx, dy, dw, dh, cl.blendMode || 'normal', cl.opacity, true);
     }
 
     return { canvas: clipCanvas, left: base.left, top: base.top, right: base.left + bw, bottom: base.top + bh, opacity: base.opacity, blendMode: base.blendMode || 'normal' };
   }
 
-  // Render 1 cây con của Folder PSD thành danh sách drawUnits (giữ đúng ẩn cả nhóm clipping khi base bị ẩn!)
+  // Render 1 cây con của Folder PSD thành danh sách drawUnits (hỗ trợ folder effects lfxs & ẩn nhóm clipping theo base)
   function collectDrawUnits(nodes, inheritedOpacity) {
     const drawUnits = [];
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
-      // Nếu layer gốc (base) bị ẩn, trong Photoshop mọi layer clipping bám vào nó cũng ẩn theo!
       if (n.hidden) {
         if (!n.clipping) {
           while (i + 1 < nodes.length && nodes[i + 1].clipping) i++;
@@ -1304,8 +1666,8 @@
         continue;
       }
 
-      const hasEffects = !!(n.effects && Object.keys(n.effects).length > 0);
-      const effectiveFill = (!hasEffects && typeof n.fillOpacity === 'number') ? n.fillOpacity : 1;
+      const hasFx = hasActiveEffects(n);
+      const effectiveFill = (!hasFx && typeof n.fillOpacity === 'number') ? n.fillOpacity : 1;
       const layerOp = (typeof n.opacity === 'number' ? n.opacity : 1) * effectiveFill;
       const curOpacity = inheritedOpacity * layerOp;
       if (curOpacity <= 0.01) {
@@ -1317,9 +1679,9 @@
 
       if (n.children && Array.isArray(n.children)) {
         const bm = n.blendMode || 'pass through';
-        const needsIsolation = bm !== 'pass through' || layerOp < 0.99 || !!n.clipping;
+        const needsIsolation = bm !== 'pass through' || layerOp < 0.99 || !!n.clipping || hasFx;
         if (needsIsolation) {
-          const sub = renderGroupComposite(n.children);
+          const sub = renderNodeComposite(n);
           if (sub) {
             drawUnits.push({
               canvas: sub.canvas,
@@ -1340,14 +1702,12 @@
       } else {
         const proc = getProcessedLayerCanvas(n);
         if (proc) {
-          const left = n.left ?? 0;
-          const top = n.top ?? 0;
           drawUnits.push({
-            canvas: proc,
-            left,
-            top,
-            right: n.right ?? (left + proc.width),
-            bottom: n.bottom ?? (top + proc.height),
+            canvas: proc.canvas,
+            left: proc.left,
+            top: proc.top,
+            right: proc.right,
+            bottom: proc.bottom,
             opacity: curOpacity,
             blendMode: n.blendMode || 'normal',
             clipping: !!n.clipping
@@ -1375,7 +1735,6 @@
     const gh = Math.round(maxB - minT);
     if (gw < 2 || gh < 2) return null;
 
-    // Thu nhỏ theo tỷ lệ nếu quá lớn thay vì bỏ qua (tránh mất Background / Map lớn)
     const scale = Math.min(1, MAX_COMP_DIM / Math.max(gw, gh));
     const cw = Math.max(2, Math.round(gw * scale));
     const ch = Math.max(2, Math.round(gh * scale));
@@ -1383,13 +1742,13 @@
     const comp = document.createElement('canvas');
     comp.width = cw;
     comp.height = ch;
-    const ctx = comp.getContext('2d');
+    const ctx = comp.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
     for (let i = 0; i < drawUnits.length; i++) {
       const base = drawUnits[i];
-      if (base.clipping) continue; // safety: orphan clipped layer
+      if (base.clipping) continue;
 
       let j = i + 1;
       const clips = [];
@@ -1400,22 +1759,49 @@
 
       if (clips.length > 0) {
         const stacked = renderClippingStack(base, clips);
-        ctx.save();
-        ctx.globalAlpha = stacked.opacity;
-        ctx.globalCompositeOperation = BLEND_MODE_MAP[stacked.blendMode] || 'source-over';
-        ctx.drawImage(stacked.canvas, (stacked.left - minL) * scale, (stacked.top - minT) * scale, (stacked.right - stacked.left) * scale, (stacked.bottom - stacked.top) * scale);
-        ctx.restore();
+        drawCanvasWithBlendMode(
+          ctx, cw, ch, stacked.canvas,
+          (stacked.left - minL) * scale, (stacked.top - minT) * scale,
+          (stacked.right - stacked.left) * scale, (stacked.bottom - stacked.top) * scale,
+          stacked.blendMode, stacked.opacity, false
+        );
         i = j - 1;
       } else {
-        ctx.save();
-        ctx.globalAlpha = base.opacity;
-        ctx.globalCompositeOperation = BLEND_MODE_MAP[base.blendMode] || 'source-over';
-        ctx.drawImage(base.canvas, (base.left - minL) * scale, (base.top - minT) * scale, (base.right - base.left) * scale, (base.bottom - base.top) * scale);
-        ctx.restore();
+        drawCanvasWithBlendMode(
+          ctx, cw, ch, base.canvas,
+          (base.left - minL) * scale, (base.top - minT) * scale,
+          (base.right - base.left) * scale, (base.bottom - base.top) * scale,
+          base.blendMode, base.opacity, false
+        );
       }
     }
 
     return { canvas: comp, left: minL, top: minT, right: maxR, bottom: maxB };
+  }
+
+  function renderNodeComposite(folderNode) {
+    if (folderNode.__cachedComp !== undefined) return folderNode.__cachedComp;
+    const baseComp = renderGroupComposite(folderNode.children || []);
+    if (!baseComp) {
+      folderNode.__cachedComp = null;
+      return null;
+    }
+    if (!hasActiveEffects(folderNode)) {
+      folderNode.__cachedComp = baseComp;
+      return baseComp;
+    }
+    const fxRes = applyLayerEffects(baseComp.canvas, folderNode, currentPsdGlobalLight);
+    const scaleX = (baseComp.right - baseComp.left) / Math.max(1, baseComp.canvas.width);
+    const scaleY = (baseComp.bottom - baseComp.top) / Math.max(1, baseComp.canvas.height);
+    const result = {
+      canvas: fxRes.canvas,
+      left: baseComp.left - fxRes.padL * scaleX,
+      top: baseComp.top - fxRes.padT * scaleY,
+      right: baseComp.right + fxRes.padR * scaleX,
+      bottom: baseComp.bottom + fxRes.padB * scaleY
+    };
+    folderNode.__cachedComp = result;
+    return result;
   }
 
   function renderGroupComposite(children) {
@@ -1598,7 +1984,7 @@
       }
 
       if (label) {
-        const compRes = renderGroupComposite(node.children);
+        const compRes = renderNodeComposite(node);
         if (compRes) {
           pushPsdVisualNode(
             outList,
@@ -1611,23 +1997,19 @@
       }
     } else {
       const displayPath = curPath.length ? curPath.join(' / ') : '[Flattened PSD]';
-      const procCanvas = getProcessedLayerCanvas(node);
-      const hasCanvas = !!procCanvas;
+      const proc = getProcessedLayerCanvas(node);
+      const hasCanvas = !!(proc && proc.canvas);
       let fpThumb = null;
-      let fpTrimW = procCanvas ? procCanvas.width : 0;
-      let fpTrimH = procCanvas ? procCanvas.height : 0;
+      let fpTrimW = hasCanvas ? proc.canvas.width : 0;
+      let fpTrimH = hasCanvas ? proc.canvas.height : 0;
 
       if (hasCanvas) {
-        const left = node.left ?? 0;
-        const top = node.top ?? 0;
-        const right = node.right ?? (left + procCanvas.width);
-        const bottom = node.bottom ?? (top + procCanvas.height);
         const beforeLen = outList.length;
         pushPsdVisualNode(
           outList,
           { type: 'Layer', path: displayPath, file: psdFileName, hidden: isHidden },
-          procCanvas,
-          left, top, right, bottom,
+          proc.canvas,
+          proc.left, proc.top, proc.right, proc.bottom,
           psdBounds
         );
         if (outList.length > beforeLen) {
@@ -1655,7 +2037,7 @@
           missingFontInfo: textMeta.missingFontInfo
         });
       } else if (hasCanvas && fpThumb) {
-        const ocrInfo = createOcrDataUrl(procCanvas);
+        const ocrInfo = createOcrDataUrl(proc.canvas);
         if (ocrInfo) {
           psdPixelLayers.push({
             id: psdPixelLayers.length,
@@ -1683,8 +2065,23 @@
   function releasePsdCanvases(node) {
     if (node.canvas) node.canvas = null;
     if (node.__cachedCanvas) node.__cachedCanvas = null;
+    if (node.__cachedResult) node.__cachedResult = null;
+    if (node.__cachedComp) node.__cachedComp = null;
     if (node.mask && node.mask.canvas) node.mask.canvas = null;
     if (node.children) node.children.forEach(releasePsdCanvases);
+  }
+
+  // ag-psd 15.3.0 không đọc khối 'lfxs' (Layer Style của FOLDER) nên rơi về khối cũ 'lrFX',
+  // vốn không có Stroke / Gradient Overlay -> mất viền, sai màu. 'lfxs' cùng cấu trúc với 'lfx2'
+  // nên đổi tên khối ngay trong buffer (chỉ trong RAM, không sửa file gốc).
+  function enableFolderEffects(buf) {
+    const u = new Uint8Array(buf);
+    const sig = [0x38, 0x42, 0x49, 0x4D, 0x6C, 0x66, 0x78, 0x73]; // "8BIMlfxs"
+    let i = u.indexOf(sig[0]);
+    while (i !== -1) {
+      if (sig.every((v, k) => u[i + k] === v)) u[i + 7] = 0x32; // 's' -> '2'
+      i = u.indexOf(sig[0], i + 1);
+    }
   }
 
   // ==================== 1. XỬ LÝ NẠP PSD / PSB ====================
@@ -1719,7 +2116,11 @@
       await yieldFrame();
       try {
         const buf = await file.arrayBuffer();
+        enableFolderEffects(buf);
         const psd = agPsd.readPsd(buf);
+        currentPsdGlobalLight = (psd.imageResources && typeof psd.imageResources.globalAngle === 'number')
+          ? psd.imageResources.globalAngle
+          : 120;
         const psdBounds = { w: psd.width || 0, h: psd.height || 0 };
         const progressState = { count: 0 };
         await collectPsdVisuals(psd, [], false, file.name, psdVisualNodes, progressState, psdBounds);
@@ -2072,14 +2473,49 @@
   function resolveRowStatus(row, threshold, warnThreshold) {
     if (row.manualStatus === 'OK' || row.manualStatus === 'ERR') return row.manualStatus;
     if (row.bestScore >= threshold) return 'OK';
-    if (row.bestScore >= warnThreshold) return 'WARN';
+    if (row.bestScore >= warnThreshold || row.isStateVariant) return 'WARN';
     return 'ERR';
   }
 
   // Chỉ dùng để gắn nhãn UI (không dùng để so khớp!): phân biệt các state của cùng 1 nút vs trùng nhầm 2 asset khác nhau
   function stripUiStateSuffix(filePath) {
     const base = String(filePath || '').split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
-    return base.replace(/[_\-\s]+(normal|hover|horver|pressed|disabled|disable|active|selected|select|down|up|over|out|focus|click|clicked|default|idle|on|off|locked|unlock|dim)$/i, '');
+    return base.replace(/[_\-\s]+(normal|hover|horver|pressed|disabled|disable|disbaled|active|selected|select|down|up|over|out|focus|click|clicked|default|idle|on|off|locked|unlock|dim)$/i, '');
+  }
+
+  // Nút thường chỉ được vẽ 1 trạng thái trong PSD. Nếu bản "normal" đã khớp OK và bản
+  // hover/pressed/disabled có cùng hình dạng với đúng khối đó -> gắn nhãn biến thể.
+  // Không tự duyệt OK: màu của trạng thái này không có gốc trong PSD để đối chiếu.
+  const STATE_RE = /[_\-\s]+(normal|hover|horver|pressed|disabled|disable|disbaled)(\d*)$/i;
+
+  function linkStateVariants(rows, threshold, warnThreshold) {
+    const parse = p => {
+      const noExt = String(p).replace(/\.[^.]+$/, '');
+      const m = noExt.match(STATE_RE);
+      return m ? { stem: noExt.slice(0, m.index).toLowerCase() + m[2], state: m[1].toLowerCase() } : null;
+    };
+    const normals = new Map();
+    for (const r of rows) {
+      const info = parse(r.asset.path);
+      if (info && info.state === 'normal' && r.status === 'OK') normals.set(info.stem, r);
+    }
+    for (const r of rows) {
+      const info = parse(r.asset.path);
+      const base = info && info.state !== 'normal' && normals.get(info.stem);
+      if (!base) continue;
+      const node = base.candidates[0].node;
+      if (r.status === 'OK') {
+        if (r.candidates[0].node === node) r.isStateVariant = true;
+        continue;
+      }
+      const s1 = scoreCandidateStage1(r.asset.fp, node.fp, { allowFlip: false, allowRotate: false, smartCore: true, mode: 'visual_color' });
+      if (s1.breakdown.shape < 75) continue;
+      r.candidates = [{ node, ...s1 }, ...r.candidates.filter(c => c.node !== node)].slice(0, 5);
+      r.selectedCandidateIdx = 0;
+      r.bestScore = s1.score;
+      r.isStateVariant = true;
+      r.status = resolveRowStatus(r, threshold, warnThreshold);
+    }
   }
 
   function recountMatchedNodes() {
@@ -2223,7 +2659,7 @@
     const smartCore = document.getElementById('smartCoreChk').checked;
     const allowFlip = document.getElementById('allowFlipChk').checked;
     const allowRotate = document.getElementById('allowRotateChk').checked;
-    const mode = document.getElementById('matchModeSelect').value || 'shape_struct';
+    const mode = document.getElementById('matchModeSelect').value || 'visual_color';
     const { threshold, warnThreshold } = getThresholds();
     const matchOpts = { allowFlip, allowRotate, smartCore, mode };
 
@@ -2323,6 +2759,7 @@
     }
 
     scanResults = results;
+    linkStateVariants(scanResults, threshold, warnThreshold);
     recountMatchedNodes();
     setStatus(false);
     recalcStatsFromResults();
@@ -2544,9 +2981,9 @@
             <div class="w-16 mx-auto bg-slate-800 rounded-full h-1.5 mt-1 overflow-hidden">
               <div class="${barColor} h-1.5" style="width: ${score}%"></div>
             </div>
-            ${bd ? `<div class="text-[9px] text-slate-500 mt-1" title="Hình dáng / Đường nét / Màu">H:${bd.shape} N:${bd.edge} M:${bd.color}</div>` : ''}
+            ${bd ? `<div class="text-[9px] text-slate-500 mt-1" title="Hình dáng / Màu sắc / Đường nét">H:${bd.shape} M:${bd.color} N:${bd.edge}</div>` : ''}
           </td>
-          <td class="p-3">${statusBadge}${manualBtns}</td>
+          <td class="p-3">${statusBadge}${row.isStateVariant ? '<div class="text-[10px] text-sky-300 mt-1">Đang so với khối PSD của bản normal, màu trạng thái này cần xem bằng mắt</div>' : ''}${manualBtns}</td>
           <td class="p-3">${psdCell}</td>
           <td class="p-3">
             <input type="text" value="${escHtml(row.note)}" oninput="updateQaNote(${idx}, this.value)" placeholder="Nhập ghi chú QA..." class="w-full bg-slate-950/70 border border-slate-700 focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none">
