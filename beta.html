@@ -40,7 +40,7 @@
     <div>
       <h1 class="text-lg font-bold text-sky-400 flex flex-wrap items-center gap-2">
         <span>👁️ QA Art Tool: Visual PSD vs Asset Checker</span>
-        <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full">Engine v2 • Mask + ClipGroup + ZNCC</span>
+        <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full">Engine v3 • Bỏ qua VFX màu + Blend Mode đầy đủ</span>
       </h1>
       <p class="text-xs text-slate-400 mt-0.5">Kiểm tra xem toàn bộ asset trong Folder / ZIP đã đầy đủ trong PSD chưa bằng nhận diện hình ảnh trực quan</p>
     </div>
@@ -179,18 +179,18 @@
           </label>
           <div class="flex items-center gap-1.5 text-xs text-slate-300">
             <span>Chế độ:</span>
-            <select id="matchModeSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs" title="Chuẩn cân bằng hình dáng + màu + nét. Ưu tiên cấu trúc hữu ích khi PSD có blend/tint/lighting khác asset">
-              <option value="standard" selected>Chuẩn (Hình + Màu + Nét)</option>
-              <option value="structure">Ưu tiên cấu trúc (Chịu đổi màu)</option>
+            <select id="matchModeSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs" title="Mặc định ưu tiên khớp đúng hình dáng, icon & chữ — không bị sai bởi lớp VFX màu, đổi độ sáng hoặc trạng thái hover/pressed/disabled">
+              <option value="shape_struct" selected>Hình ảnh &amp; Nét (Bỏ qua VFX màu)</option>
+              <option value="strict_color">Kiểm tra cả màu gốc (Chặt chẽ)</option>
             </select>
           </div>
           <div class="flex items-center gap-1.5 text-xs text-slate-300">
             <span>Ngưỡng khớp:</span>
             <select id="thresholdSelect" onchange="applyThresholdChange()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs">
-              <option value="80" selected>80% (Tiêu chuẩn)</option>
-              <option value="72">72% (Nới lỏng hiệu ứng/bóng)</option>
-              <option value="65">65% (Rất thoáng)</option>
-              <option value="88">88% (Chặt chẽ)</option>
+              <option value="78" selected>78% (Khuyên dùng)</option>
+              <option value="70">70% (Nới lỏng hiệu ứng/bóng)</option>
+              <option value="62">62% (Rất thoáng)</option>
+              <option value="86">86% (Chặt chẽ)</option>
             </select>
           </div>
         </div>
@@ -394,17 +394,29 @@
   const VALID_IMAGE_EXT = /\.(png|webp|jpe?g|gif|bmp|svg)$/i;
   const BLEND_MODE_MAP = {
     'normal': 'source-over',
+    'pass through': 'source-over',
     'multiply': 'multiply',
     'screen': 'screen',
     'overlay': 'overlay',
     'darken': 'darken',
     'lighten': 'lighten',
     'color dodge': 'color-dodge',
+    'linear dodge': 'lighter',
+    'add': 'lighter',
     'color burn': 'color-burn',
+    'linear burn': 'multiply',
+    'darker color': 'darken',
+    'lighter color': 'lighten',
     'hard light': 'hard-light',
     'soft light': 'soft-light',
+    'vivid light': 'hard-light',
+    'linear light': 'hard-light',
+    'pin light': 'hard-light',
+    'hard mix': 'hard-light',
     'difference': 'difference',
     'exclusion': 'exclusion',
+    'subtract': 'difference',
+    'divide': 'screen',
     'hue': 'hue',
     'saturation': 'saturation',
     'color': 'color',
@@ -630,17 +642,42 @@
     return out;
   }
 
-  // Tạo vector đặc trưng cho 1 vùng crop (RGBA + Sobel gx/gy + Luminance stats + 64-bin RGB Histogram)
+  // Lấy giá trị alpha cực đại của canvas để tự chuẩn hóa ngưỡng trim cho cả ảnh mờ (disabled/semi-transparent)
+  function getCanvasPeakAlpha(canvas) {
+    const w = canvas.width;
+    const h = canvas.height;
+    if (!w || !h) return 0;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const step = (w * h > 400000) ? 2 : 1;
+    let peak = 0;
+    for (let y = 0; y < h; y += step) {
+      const row = y * w * 4;
+      for (let x = 0; x < w; x += step) {
+        const a = data[row + x * 4 + 3];
+        if (a > peak) peak = a;
+      }
+    }
+    return peak;
+  }
+
+  // Tạo vector đặc trưng v3 cho 1 vùng crop (Alpha chuẩn hóa đỉnh + Multi-channel Edge + Luminance + 64-bin RGB Histogram)
   function buildSignatureFromCrop(sourceCanvas, trim) {
     const sigCanvas = drawRegionMipMapped(sourceCanvas, trim.x, trim.y, trim.w, trim.h, SIG_SIZE, SIG_SIZE);
     const sig = sigCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, SIG_SIZE, SIG_SIZE).data;
 
     const total = SIG_SIZE * SIG_SIZE;
+    const rawAlpha = new Float32Array(total);
+    const alpha = new Float32Array(total); // alpha đã chuẩn hóa theo đỉnh (disabled 50% opacity = normal 100%!)
     const lum = new Float32Array(total);
-    const alpha = new Float32Array(total);
+    const rCh = new Float32Array(total);
+    const gCh = new Float32Array(total);
+    const bCh = new Float32Array(total);
     const hist = new Float32Array(HIST_BINS * HIST_BINS * HIST_BINS);
 
+    let maxAlpha = 0;
     let opaqueCount = 0;
+    let rawOpaqueCount = 0;
     let activeWeightSum = 0;
     let lumWeightedSum = 0;
     let histWeightSum = 0;
@@ -648,24 +685,42 @@
 
     for (let i = 0; i < total; i++) {
       const idx = i * 4;
-      const r = sig[idx];
-      const g = sig[idx + 1];
-      const b = sig[idx + 2];
       const a = sig[idx + 3] / 255;
-      alpha[i] = a;
-      if (a > 0.92) opaqueCount++;
+      rawAlpha[i] = a;
+      if (a > maxAlpha) maxAlpha = a;
+      if (a > 0.92) rawOpaqueCount++;
+    }
 
-      const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      lum[i] = l * a;
+    // Chuẩn hóa alpha theo p98/peak để ảnh nút disabled (mờ 45-65%) giữ nguyên hình dáng sắc nét như nút normal
+    const sortedA = Array.from(rawAlpha).filter(v => v > 0.05).sort((x, y) => x - y);
+    const refAlpha = sortedA.length >= 8
+      ? Math.max(0.18, sortedA[Math.min(sortedA.length - 1, Math.floor(sortedA.length * 0.96))])
+      : Math.max(0.18, maxAlpha);
 
-      if (a > 0.1) {
-        activeWeightSum += a;
-        lumWeightedSum += l * a;
-        const br = Math.min(HIST_BINS - 1, (r * binScale) | 0);
-        const bg = Math.min(HIST_BINS - 1, (g * binScale) | 0);
-        const bb = Math.min(HIST_BINS - 1, (b * binScale) | 0);
-        hist[(br * HIST_BINS + bg) * HIST_BINS + bb] += a;
-        histWeightSum += a;
+    for (let i = 0; i < total; i++) {
+      const idx = i * 4;
+      const r = sig[idx] / 255;
+      const g = sig[idx + 1] / 255;
+      const b = sig[idx + 2] / 255;
+      const aRaw = rawAlpha[i];
+      const aNorm = Math.min(1, aRaw / refAlpha);
+      alpha[i] = aNorm;
+      if (aNorm > 0.92) opaqueCount++;
+
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      lum[i] = l * aNorm;
+      rCh[i] = r * aNorm;
+      gCh[i] = g * aNorm;
+      bCh[i] = b * aNorm;
+
+      if (aNorm > 0.12) {
+        activeWeightSum += aNorm;
+        lumWeightedSum += l * aNorm;
+        const br = Math.min(HIST_BINS - 1, (sig[idx] * binScale) | 0);
+        const bg = Math.min(HIST_BINS - 1, (sig[idx + 1] * binScale) | 0);
+        const bb = Math.min(HIST_BINS - 1, (sig[idx + 2] * binScale) | 0);
+        hist[(br * HIST_BINS + bg) * HIST_BINS + bb] += aNorm;
+        histWeightSum += aNorm;
       }
     }
 
@@ -677,7 +732,7 @@
     let lumVarSum = 0;
     for (let i = 0; i < total; i++) {
       const a = alpha[i];
-      if (a > 0.1) {
+      if (a > 0.12) {
         const l = lum[i] / a;
         const d = l - lumMean;
         lumVarSum += d * d * a;
@@ -685,41 +740,62 @@
     }
     const lumStd = activeWeightSum > 0 ? Math.sqrt(lumVarSum / activeWeightSum) : 0;
 
-    // Sobel 3x3 gradient (gx, gy) trên luminance đã nhân alpha để bắt cả hình viền lẫn chi tiết bên trong
+    // Sobel 3x3 trên CẢ Luminance, từng kênh RGB và Alpha -> bất biến với VFX đổi màu / gradient / chữ màu trên nền sáng
     const gx = new Float32Array(total);
     const gy = new Float32Array(total);
     const grad = new Float32Array(total);
     let edgeActiveCount = 0;
+    let innerEdgeCount = 0;
+    let innerPixelCount = 0;
     let gradEnergy = 0;
 
-    const atLum = (x, y) => {
-      const cx = x < 0 ? 0 : (x >= SIG_SIZE ? SIG_SIZE - 1 : x);
-      const cy = y < 0 ? 0 : (y >= SIG_SIZE ? SIG_SIZE - 1 : y);
-      return lum[cy * SIG_SIZE + cx];
+    const sobelAt = (arr, x, y) => {
+      const at = (xx, yy) => {
+        const cx = xx < 0 ? 0 : (xx >= SIG_SIZE ? SIG_SIZE - 1 : xx);
+        const cy = yy < 0 ? 0 : (yy >= SIG_SIZE ? SIG_SIZE - 1 : yy);
+        return arr[cy * SIG_SIZE + cx];
+      };
+      const tl = at(x - 1, y - 1), tc = at(x, y - 1), tr = at(x + 1, y - 1);
+      const ml = at(x - 1, y),                          mr = at(x + 1, y);
+      const bl = at(x - 1, y + 1), bc = at(x, y + 1), br = at(x + 1, y + 1);
+      const sx = (-tl + tr - 2 * ml + 2 * mr - bl + br) * 0.25;
+      const sy = (-tl - 2 * tc - tr + bl + 2 * bc + br) * 0.25;
+      return [sx, sy, Math.hypot(sx, sy)];
     };
 
     for (let y = 0; y < SIG_SIZE; y++) {
       for (let x = 0; x < SIG_SIZE; x++) {
         const i = y * SIG_SIZE + x;
-        const tl = atLum(x - 1, y - 1), tc = atLum(x, y - 1), tr = atLum(x + 1, y - 1);
-        const ml = atLum(x - 1, y),                          mr = atLum(x + 1, y);
-        const bl = atLum(x - 1, y + 1), bc = atLum(x, y + 1), br = atLum(x + 1, y + 1);
+        const [lx, ly, lMag] = sobelAt(lum, x, y);
+        const [, , rMag] = sobelAt(rCh, x, y);
+        const [, , gMag] = sobelAt(gCh, x, y);
+        const [, , bMag] = sobelAt(bCh, x, y);
+        const [, , aMag] = sobelAt(alpha, x, y);
 
-        const sx = (-tl + tr - 2 * ml + 2 * mr - bl + br) * 0.25;
-        const sy = (-tl - 2 * tc - tr + bl + 2 * bc + br) * 0.25;
-        const mag = Math.hypot(sx, sy);
+        const rgbMag = Math.max(rMag, gMag, bMag);
+        // edgeMap giữ trọn đường nét icon/chữ kể cả khi bị phủ màu VFX hoặc đổi độ tương phản
+        const mag = Math.max(lMag, rgbMag * 0.90, aMag * 0.85);
 
-        gx[i] = sx;
-        gy[i] = sy;
+        gx[i] = lx;
+        gy[i] = ly;
         grad[i] = mag;
         if (alpha[i] > 0.1 || mag > 0.04) {
           gradEnergy += mag * mag;
-          if (mag > 0.08) edgeActiveCount++;
+          if (mag > 0.075) edgeActiveCount++;
+        }
+
+        // Đếm nét BÊN TRONG thân ảnh (phân biệt rõ bóng mờ trơn vs icon/button có vẽ chi tiết/chữ)
+        if (x > 0 && x < SIG_SIZE - 1 && y > 0 && y < SIG_SIZE - 1) {
+          if (alpha[i] > 0.55 && alpha[i - 1] > 0.55 && alpha[i + 1] > 0.55 && alpha[i - SIG_SIZE] > 0.55 && alpha[i + SIG_SIZE] > 0.55) {
+            innerPixelCount++;
+            if (Math.max(lMag, rgbMag * 0.9) > 0.065) innerEdgeCount++;
+          }
         }
       }
     }
 
     const edgeDensity = activeWeightSum > 0 ? (edgeActiveCount / Math.max(1, activeWeightSum)) : 0;
+    const innerEdgeDensity = innerPixelCount >= 8 ? (innerEdgeCount / innerPixelCount) : 0;
 
     return {
       sig,
@@ -733,23 +809,31 @@
       lumStd,
       hist,
       edgeDensity,
+      innerEdgeDensity,
       opaqueFrac: opaqueCount / total,
+      rawOpaqueFrac: rawOpaqueCount / total,
       aspect: trim.w / trim.h,
       trimW: trim.w,
       trimH: trim.h
     };
   }
 
-  // Tạo chữ ký hình ảnh v2 (Full Trim + Optional Core Trim + Thumbnail sắc nét)
+  // Tạo chữ ký hình ảnh v3 (Trim tỷ lệ theo độ đục thực tế + Optional Core Trim + Thumbnail sắc nét)
   function extractVisualFingerprint(sourceCanvas) {
-    const trim = getTrimmedBounds(sourceCanvas, 14, true);
+    const peakA = getCanvasPeakAlpha(sourceCanvas);
+    if (peakA < 10) return null;
+
+    // Ngưỡng trim tỷ lệ theo độ đục cực đại -> nút disabled mờ 40-60% vẫn cắt khung y hệt nút normal
+    const fullThresh = Math.max(6, Math.min(14, Math.round(peakA * 0.08)));
+    const trim = getTrimmedBounds(sourceCanvas, fullThresh, true);
     if (!trim || trim.w < 2 || trim.h < 2) return null;
 
     const fullSig = buildSignatureFromCrop(sourceCanvas, trim);
 
-    // Core trim (alpha > 96) để khớp chính xác ngay cả khi 1 bên có bóng mờ / outer glow rộng
+    // Core trim tỷ lệ theo peak alpha để loại bỏ bóng đổ / outer glow rộng
     let core = null;
-    const coreTrim = getTrimmedBounds(sourceCanvas, 96, true);
+    const coreThresh = Math.max(20, Math.round(peakA * 0.40));
+    const coreTrim = getTrimmedBounds(sourceCanvas, coreThresh, true);
     if (coreTrim && coreTrim.w >= 4 && coreTrim.h >= 4) {
       const wShrink = 1 - (coreTrim.w / trim.w);
       const hShrink = 1 - (coreTrim.h / trim.h);
@@ -772,13 +856,14 @@
     };
   }
 
-  // So sánh 2 chữ ký (hỗ trợ flipX, xoay 0/90/180/270 độ, dịch chuyển dx/dy, và mode 'standard' | 'structure')
+  // So sánh 2 chữ ký v3 (hỗ trợ mode 'shape_struct' bỏ qua VFX màu & 'strict_color' kiểm tra màu gốc)
   function compareSignatures(sigA, sigB, opts = {}) {
     const flipX = !!opts.flipX;
     const rot = opts.rot || 0; // 0: 0°, 1: 90° CW, 2: 180°, 3: 270° CW
     const dx = opts.dx || 0;
     const dy = opts.dy || 0;
-    const mode = opts.mode || 'standard'; // 'standard' | 'structure'
+    const mode = opts.mode || 'shape_struct'; // 'shape_struct' | 'strict_color'
+    const ignoreVfx = mode !== 'strict_color';
 
     const a = sigA.sig;
     const b = sigB.sig;
@@ -788,9 +873,12 @@
     const lumB = sigB.lum;
     const gxA = sigA.gx, gyA = sigA.gy;
     const gxB = sigB.gx, gyB = sigB.gy;
+    const gA = sigA.grad, gB = sigB.grad;
 
     let alphaInter = 0;
     let alphaUnion = 0;
+    let silInter = 0;
+    let silUnion = 0;
 
     let colorDiffWeighted = 0;
     let colorWeightSum = 0;
@@ -805,7 +893,7 @@
     let sumLA = 0, sumLB = 0, jointLumW = 0;
     let jointCount = 0;
 
-    // Pass 1: IoU + Perceptual Redmean Color + Gradient Cosine + Mean lum trên vùng chung
+    // Pass 1: Silhouette IoU (chuẩn hóa alpha) + Color Redmean + Multi-channel Edge Cosine + ZNCC mean
     for (let y = 0; y < SIG_SIZE; y++) {
       const sy = y + dy;
       const inY = sy >= 0 && sy < SIG_SIZE;
@@ -830,12 +918,17 @@
           a2 = alB[iB];
         }
 
-        // Shape IoU (soft alpha min/max)
+        // Soft alpha IoU (trên alpha đã chuẩn hóa đỉnh)
         alphaInter += a1 < a2 ? a1 : a2;
         alphaUnion += a1 > a2 ? a1 : a2;
+        // Binary silhouette IoU (tránh glow/opacity lệch nhẹ giữa 2 state)
+        const s1 = a1 > 0.22 ? 1 : 0;
+        const s2 = a2 > 0.22 ? 1 : 0;
+        if (s1 && s2) silInter++;
+        if (s1 || s2) silUnion++;
 
-        // Perceptual color diff (Redmean) CHỈ trên pixel cả 2 đều có mặt (không phạt trùng với alpha!)
-        if (a1 > 0.12 && a2 > 0.12 && iB >= 0) {
+        // Color diff CHỈ tính trên pixel cả 2 đều có mặt
+        if (a1 > 0.14 && a2 > 0.14 && iB >= 0) {
           const w = a1 < a2 ? a1 : a2;
           const pA = iA * 4;
           const pB = iB * 4;
@@ -845,12 +938,10 @@
           const dr = r1 - r2;
           const dg = g1 - g2;
           const db = b1 - b2;
-          // Khoảng cách màu gần với mắt người (chuẩn hóa 0..1)
           const dist = Math.sqrt(((2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db) / (9 * 65025));
           colorDiffWeighted += dist * w;
           colorWeightSum += w;
 
-          // Thống kê luminance vùng chung cho ZNCC
           const l1 = lumA[iA] / a1;
           const l2 = lumB[iB] / a2;
           sumLA += l1 * w;
@@ -859,11 +950,11 @@
           jointCount++;
         }
 
-        // Gradient Sobel (gx, gy) + magnitude
-        if (a1 > 0.05 || a2 > 0.05) {
+        // Multi-channel edge magnitude cosine (không nhạy màu VFX / glow / stroke!) + signed luminance gradient
+        if (a1 > 0.06 || a2 > 0.06) {
           const ax = gxA[iA], ay = gyA[iA];
-          const magA = Math.hypot(ax, ay);
-          let bxv = 0, byv = 0;
+          const magA = gA[iA];
+          let bxv = 0, byv = 0, magB = 0;
           if (iB >= 0) {
             const rawX = gxB[iB];
             const rawY = gyB[iB];
@@ -874,8 +965,8 @@
             else { rx = -rawY; ry = rawX; }
             bxv = flipX ? -rx : rx;
             byv = ry;
+            magB = gB[iB];
           }
-          const magB = Math.hypot(bxv, byv);
 
           dotGrad += ax * bxv + ay * byv;
           normGradA += ax * ax + ay * ay;
@@ -888,23 +979,25 @@
       }
     }
 
-    const shapeIoU = alphaUnion > 0 ? (alphaInter / alphaUnion) : 0;
+    const softIoU = alphaUnion > 0 ? (alphaInter / alphaUnion) : 0;
+    const binIoU = silUnion > 0 ? (silInter / silUnion) : 0;
+    const shapeIoU = ignoreVfx ? (softIoU * 0.45 + binIoU * 0.55) : (softIoU * 0.75 + binIoU * 0.25);
+
     const colorSim = colorWeightSum > 0 ? Math.max(0, 1 - (colorDiffWeighted / colorWeightSum) * 1.15) : 0;
 
-    // Cosine similarity cho gradient (tránh fake 100% ở vùng phẳng!)
-    const gradEnergyMin = Math.min(normGradA, normGradB);
-    const gradEnergyMax = Math.max(normGradA, normGradB);
-    const edgeSignedCos = (normGradA > 0.01 && normGradB > 0.01)
+    // Cosine similarity cho đường nét (multi-channel magnitude + signed luminance)
+    const edgeSignedCos = (normGradA > 0.008 && normGradB > 0.008)
       ? Math.max(0, dotGrad / Math.sqrt(normGradA * normGradB))
       : 0;
-    const edgeMagCos = (normMagA > 0.01 && normMagB > 0.01)
+    const edgeMagCos = (normMagA > 0.008 && normMagB > 0.008)
       ? Math.max(0, dotMag / Math.sqrt(normMagA * normMagB))
       : 0;
-    const edgeSim = mode === 'structure'
-      ? (edgeSignedCos * 0.5 + edgeMagCos * 0.5)
-      : (edgeSignedCos * 0.72 + edgeMagCos * 0.28);
+    // Ở chế độ bỏ qua VFX màu: ưu tiên độ trùng bản đồ đường nét (chấp nhận đảo sáng/màu/stroke/glow)
+    const edgeSim = ignoreVfx
+      ? (edgeMagCos * 0.80 + edgeSignedCos * 0.20)
+      : (edgeSignedCos * 0.60 + edgeMagCos * 0.40);
 
-    // Pass 2: Luminance ZNCC (nhạy cấu trúc bên trong ngay cả khi đổi sáng/tương phản)
+    // Pass 2: Luminance ZNCC (nhạy cấu trúc bên trong ngay cả khi đổi sáng/mờ/tương phản)
     let lumZNCC = 0;
     if (jointCount >= 16 && jointLumW > 4) {
       const mA = sumLA / jointLumW;
@@ -917,7 +1010,7 @@
         for (let x = 0; x < SIG_SIZE; x++) {
           const iA = rowA + x;
           const a1 = alA[iA];
-          if (a1 <= 0.12) continue;
+          if (a1 <= 0.14) continue;
           const sx = x + dx;
           if (sx < 0 || sx >= SIG_SIZE) continue;
           const tx = flipX ? (SIG_SIZE - 1 - sx) : sx;
@@ -928,7 +1021,7 @@
           else { bx = sy; by = SIG_SIZE - 1 - tx; }
           const iB = by * SIG_SIZE + bx;
           const a2 = alB[iB];
-          if (a2 <= 0.12) continue;
+          if (a2 <= 0.14) continue;
           const w = a1 < a2 ? a1 : a2;
           const dA = (lumA[iA] / a1) - mA;
           const dB = (lumB[iB] / a2) - mB;
@@ -937,9 +1030,9 @@
           varB += dB * dB * w;
         }
       }
-      if (varA > 0.0005 && varB > 0.0005) {
+      if (varA > 0.0004 && varB > 0.0004) {
         const corr = cov / Math.sqrt(varA * varB);
-        lumZNCC = Math.max(0, Math.min(1, mode === 'structure' ? Math.abs(corr) : corr));
+        lumZNCC = Math.max(0, Math.min(1, ignoreVfx ? Math.max(corr, Math.abs(corr) * 0.88) : corr));
       }
     }
 
@@ -950,58 +1043,69 @@
       histSim += hA[i] < hB[i] ? hA[i] : hB[i];
     }
 
-    // Phạt tỷ lệ khung hình mượt dần (tự đảo aspect nếu xoay 90°/270°)
+    // Phạt tỷ lệ khung hình mượt dần (bù khi có bóng mờ/glow làm lệch nhẹ bbox)
     const aspB = (rot === 1 || rot === 3) ? (1 / Math.max(0.01, sigB.aspect)) : sigB.aspect;
     const ratioDiff = Math.max(sigA.aspect, aspB) / Math.max(0.01, Math.min(sigA.aspect, aspB));
     let ratioPenalty = 1.0;
     if (ratioDiff > 2.5) {
       ratioPenalty = Math.max(0.42, 0.70 - (ratioDiff - 2.5) * 0.14);
-    } else if (ratioDiff > 1.55) {
-      ratioPenalty = 0.90 - (ratioDiff - 1.55) * 0.21;
-    } else if (ratioDiff > 1.2) {
-      ratioPenalty = 1.0 - (ratioDiff - 1.2) * 0.28;
+    } else if (ratioDiff > 1.6) {
+      ratioPenalty = 0.90 - (ratioDiff - 1.6) * 0.22;
+    } else if (ratioDiff > 1.25) {
+      ratioPenalty = 1.0 - (ratioDiff - 1.25) * 0.22;
     }
 
-    // Xử lý mượt giữa ảnh đặc (JPG/BG kín) và ảnh trong suốt (PNG sprite/icon)
-    const opaqueFactor = Math.max(0, Math.min(1, (Math.min(sigA.opaqueFrac, sigB.opaqueFrac) - 0.80) / 0.18));
-    // Kiểm tra mức độ chi tiết (phân biệt 2 nút trơn vs nút trơn + nút có vẽ icon/chữ)
-    const isAFlat = sigA.edgeDensity < 0.08 && sigA.lumStd < 0.055;
-    const isBFlat = sigB.edgeDensity < 0.08 && sigB.lumStd < 0.055;
-    const bothFlat = isAFlat && isBFlat;
-    const oneFlat = (isAFlat !== isBFlat) && (gradEnergyMax > gradEnergyMin * 4.5);
+    // Xác định ảnh đặc kín (JPG/BG) vs ảnh PNG trong suốt
+    const opaqueFactor = Math.max(0, Math.min(1, (Math.min(sigA.opaqueFrac, sigB.opaqueFrac) - 0.86) / 0.12));
+
+    // Kiểm tra chi tiết BÊN TRONG thân ảnh (tránh bóng đổ trơn bg_shadow khớp nhầm vào icon wallet!)
+    const isAInnerFlat = sigA.innerEdgeDensity < 0.045 && sigA.lumStd < 0.055;
+    const isBInnerFlat = sigB.innerEdgeDensity < 0.045 && sigB.lumStd < 0.055;
+    const bothFlat = isAInnerFlat && isBInnerFlat;
+    const innerEdgeMin = Math.min(sigA.innerEdgeDensity, sigB.innerEdgeDensity);
+    const innerEdgeMax = Math.max(sigA.innerEdgeDensity, sigB.innerEdgeDensity);
+    const oneFlat = (isAInnerFlat !== isBInnerFlat) && (innerEdgeMax > Math.max(0.065, innerEdgeMin * 3.0));
 
     let structSim;
     let wShape, wColor, wStruct, wHist;
-    if (mode === 'structure') {
-      wShape = 0.30 * (1 - opaqueFactor);
-      wColor = 0.12;
-      wHist = 0.05;
+    if (ignoreVfx) {
+      // MẶC ĐỊNH: Ưu tiên tuyệt đối Hình dáng + Đường nét + Cấu trúc; Màu chỉ làm phụ trợ phân biệt ứng viên trùng dáng
+      wShape = 0.36 * (1 - opaqueFactor);
+      wColor = 0.06 + 0.05 * opaqueFactor;
+      wHist = 0.02 + 0.03 * opaqueFactor;
       wStruct = 1 - wShape - wColor - wHist;
-      structSim = bothFlat ? colorSim : (edgeSim * 0.55 + lumZNCC * 0.45);
+      if (bothFlat) {
+        // 2 mảng trơn -> dùng Hình dáng + viền ngoài (edgeMagCos) + Màu nhẹ
+        structSim = edgeMagCos * 0.55 + colorSim * 0.35 + histSim * 0.10;
+      } else {
+        structSim = edgeSim * 0.72 + lumZNCC * 0.28;
+      }
     } else {
+      // Chế độ kiểm tra cả màu gốc chặt chẽ
       wShape = 0.26 * (1 - opaqueFactor);
       wColor = 0.30 + 0.10 * opaqueFactor;
       wHist = 0.10 + 0.05 * opaqueFactor;
       wStruct = 1 - wShape - wColor - wHist;
-      if (bothFlat) {
-        // Cả 2 đều phẳng (hình khối/nền trơn): không cộng ảo edgeSim=100%, chuyển trọng số sang Màu + Histogram + Hình dáng
-        structSim = colorSim * 0.7 + histSim * 0.3;
-      } else {
-        structSim = edgeSim * 0.52 + lumZNCC * 0.48;
-      }
+      structSim = bothFlat
+        ? (edgeMagCos * 0.35 + colorSim * 0.45 + histSim * 0.20)
+        : (edgeSim * 0.52 + lumZNCC * 0.48);
     }
 
-    // Trường hợp ảnh có độ tương phản/bề mặt rõ (nhưng không phải opaque hoàn toàn), tránh frame giống nhau kéo điểm quá cao
     let baseSim = shapeIoU * wShape + colorSim * wColor + structSim * wStruct + histSim * wHist;
 
-    // Phạt mạnh nếu 1 bên có chi tiết/vẽ rõ còn bên kia trống trơn
+    // Cổng an toàn 1: Phạt mạnh nếu 1 bên là mảng trơn/bóng mờ, bên kia là icon/chữ có chi tiết bên trong
     if (oneFlat) {
-      baseSim *= 0.74;
+      baseSim *= 0.60;
+    }
+
+    // Cổng an toàn 2: Với ảnh PNG trong suốt, nếu hình dáng khác quá xa (VD: shadow 14% vs wallet) thì KHÔNG bao giờ được điểm cao nhờ màu!
+    if (opaqueFactor < 0.85 && shapeIoU < 0.50) {
+      baseSim *= (0.35 + 1.30 * shapeIoU);
     }
 
     // Phạt nhẹ khi dùng shift (dx/dy != 0) để luôn ưu tiên khớp chính giữa
     const shiftMag = Math.hypot(dx, dy);
-    const shiftPenalty = shiftMag > 0 ? Math.max(0.96, 1 - shiftMag * 0.012) : 1.0;
+    const shiftPenalty = shiftMag > 0 ? Math.max(0.96, 1 - shiftMag * 0.01) : 1.0;
 
     const rawScore = baseSim * ratioPenalty * shiftPenalty * 100;
     const score = Math.max(0, Math.min(100, Math.round(rawScore)));
@@ -1083,11 +1187,11 @@
     return out;
   }
 
-  // Áp dụng solidFill effect đơn giản nếu PSD layer có bật Color Overlay
+  // Áp dụng solidFill effect đơn giản nếu PSD layer có BẬT rõ ràng Color Overlay (ef.enabled === true)
   function applySimpleEffects(canvas, node) {
     if (!canvas || !node.effects || !node.effects.solidFill) return canvas;
     const list = Array.isArray(node.effects.solidFill) ? node.effects.solidFill : [node.effects.solidFill];
-    const active = list.filter(ef => ef && ef.enabled !== false && ef.color && typeof ef.color.r === 'number');
+    const active = list.filter(ef => ef && ef.enabled === true && ef.color && typeof ef.color.r === 'number');
     if (!active.length) return canvas;
 
     let cur = canvas;
@@ -1200,7 +1304,9 @@
         continue;
       }
 
-      const layerOp = (typeof n.opacity === 'number' ? n.opacity : 1) * (typeof n.fillOpacity === 'number' ? n.fillOpacity : 1);
+      const hasEffects = !!(n.effects && Object.keys(n.effects).length > 0);
+      const effectiveFill = (!hasEffects && typeof n.fillOpacity === 'number') ? n.fillOpacity : 1;
+      const layerOp = (typeof n.opacity === 'number' ? n.opacity : 1) * effectiveFill;
       const curOpacity = inheritedOpacity * layerOp;
       if (curOpacity <= 0.01) {
         if (!n.clipping) {
@@ -1958,8 +2064,8 @@
 
   // ==================== 4. SO KHỚP HÌNH ẢNH V2 (2-STAGE + SHIFT + CORE TRIM) ====================
   function getThresholds() {
-    const threshold = parseInt(document.getElementById('thresholdSelect').value, 10) || 80;
-    const warnThreshold = Math.max(52, threshold - 12);
+    const threshold = parseInt(document.getElementById('thresholdSelect').value, 10) || 78;
+    const warnThreshold = Math.max(50, threshold - 12);
     return { threshold, warnThreshold };
   }
 
@@ -1970,12 +2076,32 @@
     return 'ERR';
   }
 
+  // Chỉ dùng để gắn nhãn UI (không dùng để so khớp!): phân biệt các state của cùng 1 nút vs trùng nhầm 2 asset khác nhau
+  function stripUiStateSuffix(filePath) {
+    const base = String(filePath || '').split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
+    return base.replace(/[_\-\s]+(normal|hover|horver|pressed|disabled|disable|active|selected|select|down|up|over|out|focus|click|clicked|default|idle|on|off|locked|unlock|dim)$/i, '');
+  }
+
   function recountMatchedNodes() {
-    psdVisualNodes.forEach(n => { n.matchedCount = 0; });
+    psdVisualNodes.forEach(n => {
+      n.matchedCount = 0;
+      n.matchedStateOnly = false;
+    });
+    const groups = new Map();
     for (const r of scanResults) {
       const cand = r.candidates[r.selectedCandidateIdx];
       if (r.status !== 'ERR' && cand && cand.node) {
         cand.node.matchedCount++;
+        const arr = groups.get(cand.node.id) || [];
+        arr.push(stripUiStateSuffix(r.asset.path));
+        groups.set(cand.node.id, arr);
+      }
+    }
+    for (const n of psdVisualNodes) {
+      if (n.matchedCount > 1) {
+        const stems = groups.get(n.id) || [];
+        const uniqueStems = new Set(stems.filter(Boolean));
+        n.matchedStateOnly = uniqueStems.size === 1;
       }
     }
   }
@@ -2097,7 +2223,7 @@
     const smartCore = document.getElementById('smartCoreChk').checked;
     const allowFlip = document.getElementById('allowFlipChk').checked;
     const allowRotate = document.getElementById('allowRotateChk').checked;
-    const mode = document.getElementById('matchModeSelect').value || 'standard';
+    const mode = document.getElementById('matchModeSelect').value || 'shape_struct';
     const { threshold, warnThreshold } = getThresholds();
     const matchOpts = { allowFlip, allowRotate, smartCore, mode };
 
@@ -2212,7 +2338,7 @@
       else err++;
 
       const cand = r.candidates[r.selectedCandidateIdx];
-      if (r.status !== 'ERR' && cand && cand.node && cand.node.matchedCount > 1) dup++;
+      if (r.status !== 'ERR' && cand && cand.node && cand.node.matchedCount > 1 && !cand.node.matchedStateOnly) dup++;
     }
     updateSummaryStats(scanResults.length, ok, warn, err, dup);
   }
@@ -2327,7 +2453,7 @@
       if (filter === 'OK' && row.status !== 'OK') return false;
       if (filter === 'DUP') {
         const picked = row.candidates[row.selectedCandidateIdx];
-        if (!(row.status !== 'ERR' && picked && picked.node && picked.node.matchedCount > 1)) return false;
+        if (!(row.status !== 'ERR' && picked && picked.node && picked.node.matchedCount > 1 && !picked.node.matchedStateOnly)) return false;
       }
       if (query) {
         const picked = row.candidates[row.selectedCandidateIdx];
@@ -2356,7 +2482,8 @@
         ? `Hình dáng (IoU): ${bd.shape}% | Màu sắc: ${bd.color}% | Nét (Sobel): ${bd.edge}% | Cấu trúc (ZNCC): ${bd.zncc}% | Histogram: ${bd.hist}% | Tỷ lệ: ${bd.ratio}%`
         : '';
 
-      const isDup = row.status !== 'ERR' && cand && cand.node && cand.node.matchedCount > 1;
+      const isDup = row.status !== 'ERR' && cand && cand.node && cand.node.matchedCount > 1 && !cand.node.matchedStateOnly;
+      const isStateVar = row.status !== 'ERR' && cand && cand.node && cand.node.matchedCount > 1 && cand.node.matchedStateOnly;
       const statusBadge = row.status === 'OK'
         ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">✅ Có trong PSD${row.manualStatus ? ' (QA)' : ''}</span>`
         : row.status === 'WARN'
@@ -2380,7 +2507,7 @@
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-1">
               ${formatTransformTags(cand)}
-              ${isDup ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-800" title="Có ${cand.node.matchedCount} asset cùng khớp vào khối PSD này">Trùng ×${cand.node.matchedCount}</span>` : ''}
+              ${isDup ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-800" title="Có ${cand.node.matchedCount} asset khác tên cùng khớp vào khối PSD này">Trùng ×${cand.node.matchedCount}</span>` : (isStateVar ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-950 text-sky-300 border border-sky-800" title="Cùng 1 nút/icon với nhiều trạng thái (normal/hover/pressed/disabled)">Biến thể ×${cand.node.matchedCount}</span>` : '')}
               <span class="text-[11px] text-slate-400 truncate">${escHtml(cand.node.file)}</span>
             </div>
             <div class="text-slate-200 font-medium break-all leading-snug">${escHtml(cand.node.path)}</div>
@@ -2417,7 +2544,7 @@
             <div class="w-16 mx-auto bg-slate-800 rounded-full h-1.5 mt-1 overflow-hidden">
               <div class="${barColor} h-1.5" style="width: ${score}%"></div>
             </div>
-            ${bd ? `<div class="text-[9px] text-slate-500 mt-1">H:${bd.shape} M:${bd.color} N:${bd.zncc}</div>` : ''}
+            ${bd ? `<div class="text-[9px] text-slate-500 mt-1" title="Hình dáng / Đường nét / Màu">H:${bd.shape} N:${bd.edge} M:${bd.color}</div>` : ''}
           </td>
           <td class="p-3">${statusBadge}${manualBtns}</td>
           <td class="p-3">${psdCell}</td>
@@ -2472,7 +2599,7 @@
     }
 
     container.innerHTML = list.slice(0, 300).map(n => `
-      <div class="bg-slate-950 border ${n.matchedCount > 1 ? 'border-fuchsia-700/80' : (n.matchedCount > 0 ? 'border-emerald-800/70' : 'border-slate-800')} rounded-lg p-2 space-y-1.5">
+      <div class="bg-slate-950 border ${n.matchedCount > 1 && !n.matchedStateOnly ? 'border-fuchsia-700/80' : (n.matchedCount > 0 ? 'border-emerald-800/70' : 'border-slate-800')} rounded-lg p-2 space-y-1.5">
         <div class="h-20 checker-bg rounded flex items-center justify-center p-1 overflow-hidden cursor-pointer" onclick="openPsdSingleModal(${n.id})">
           <img src="${n.fp.thumb}" class="max-w-full max-h-full object-contain">
         </div>
@@ -2480,7 +2607,7 @@
           <span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-sky-300">${escHtml(n.type)}</span>
           ${n.hidden ? '<span class="px-1 py-0.5 rounded text-[9px] bg-amber-950 text-amber-300">Ẩn</span>' : ''}
           ${n.clippedToDoc ? '<span class="px-1 py-0.5 rounded text-[9px] bg-cyan-950 text-cyan-300">Khổ PSD</span>' : ''}
-          ${n.matchedCount > 1 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-fuchsia-950 text-fuchsia-300">Trùng (${n.matchedCount})</span>` : (n.matchedCount > 0 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-emerald-950 text-emerald-300">Khớp (${n.matchedCount})</span>` : '<span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400">Chưa khớp</span>')}
+          ${n.matchedCount > 1 && !n.matchedStateOnly ? `<span class="px-1 py-0.5 rounded text-[9px] bg-fuchsia-950 text-fuchsia-300">Trùng (${n.matchedCount})</span>` : (n.matchedCount > 1 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-sky-950 text-sky-300">Biến thể (${n.matchedCount})</span>` : (n.matchedCount > 0 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-emerald-950 text-emerald-300">Khớp (${n.matchedCount})</span>` : '<span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400">Chưa khớp</span>'))}
         </div>
         <div class="text-[11px] text-slate-200 break-all line-clamp-2" title="${escHtml(n.file + ' → ' + n.path)}">${escHtml(n.path)}</div>
       </div>
@@ -2759,7 +2886,9 @@
         cand.rot ? `Xoay${cand.rot * 90}` : ''
       ].filter(Boolean).join(' - ') : '';
       const psdPath = cand ? `[${flags}] ${cand.node.path}` : '';
-      const dupText = (r.status !== 'ERR' && cand && cand.node.matchedCount > 1) ? `Trùng x${cand.node.matchedCount}` : '';
+      const dupText = (r.status !== 'ERR' && cand && cand.node.matchedCount > 1)
+        ? (cand.node.matchedStateOnly ? `Biến thể x${cand.node.matchedCount}` : `Trùng x${cand.node.matchedCount}`)
+        : '';
       const bdText = cand?.breakdown ? `H:${cand.breakdown.shape}% M:${cand.breakdown.color}% N:${cand.breakdown.edge}% Z:${cand.breakdown.zncc}%` : '';
       return [
         i + 1,
