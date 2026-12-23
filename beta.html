@@ -18,6 +18,15 @@
       background-size: 12px 12px;
       background-position: 0 0, 0 6px, 6px -6px, -6px 0;
     }
+    .compare-stage {
+      position: relative;
+      height: 290px;
+    }
+    .compare-stage img, .compare-stage canvas {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: #0f172a; }
     ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
@@ -31,7 +40,7 @@
     <div>
       <h1 class="text-lg font-bold text-sky-400 flex flex-wrap items-center gap-2">
         <span>👁️ QA Art Tool: Visual PSD vs Asset Checker</span>
-        <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full">Chỉ scan hình ảnh • Bỏ qua tên &amp; px</span>
+        <span class="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full">Engine v2 • Mask + ClipGroup + ZNCC</span>
       </h1>
       <p class="text-xs text-slate-400 mt-0.5">Kiểm tra xem toàn bộ asset trong Folder / ZIP đã đầy đủ trong PSD chưa bằng nhận diện hình ảnh trực quan</p>
     </div>
@@ -57,7 +66,7 @@
         <div class="text-center">
           <div class="text-2xl mb-1">🎨</div>
           <div id="psdTitle" class="font-semibold text-slate-100">1. Kéo thả hoặc chọn file .PSD / .PSB</div>
-          <div id="psdSub" class="text-xs text-slate-400 mt-1">Tự động render từng Layer &amp; Folder (kể cả folder/layer đang ẩn, hỗ trợ mask, clipping &amp; blend mode)</div>
+          <div id="psdSub" class="text-xs text-slate-400 mt-1">Hỗ trợ Layer Mask, Clipping Group, Blend Mode, Folder ẩn &amp; cắt theo khổ Canvas PSD</div>
         </div>
         <div id="psdFileTags" class="hidden flex flex-wrap justify-center gap-1.5 text-[11px]"></div>
         <div class="flex flex-wrap justify-center gap-2 pt-1">
@@ -137,6 +146,7 @@
           <div>✅ Có trong PSD: <span id="statOk" class="font-bold text-emerald-400">0</span></div>
           <div>⚠️ Gần giống: <span id="statWarn" class="font-bold text-amber-400">0</span></div>
           <div>❌ Thiếu trong PSD: <span id="statErr" class="font-bold text-rose-400">0</span></div>
+          <div id="statDupWrap" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-800"></div>
           <div id="statCoverageWrap" class="hidden px-2.5 py-0.5 rounded-full text-xs font-bold border"></div>
         </div>
 
@@ -146,26 +156,41 @@
       </div>
 
       <div class="border-t border-slate-800 pt-3 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-4">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
           <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Bỏ qua file ảnh có tên bắt đầu bằng chữ z (VD: z_demo.png)">
             <input type="checkbox" id="skipDemoChk" checked onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
-            <span>Bỏ qua ảnh Demo (z...) <span id="demoSkippedCount" class="text-slate-500"></span></span>
+            <span>Bỏ qua ảnh Demo (z...) <span id="demoSkippedCount" class="text-slate-500 cursor-help"></span></span>
           </label>
           <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
             <input type="checkbox" id="includeHiddenChk" checked onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
-            <span>Quét cả Layer/Folder đang ẩn</span>
+            <span>Quét cả Layer/Folder ẩn</span>
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Tự so khớp thêm vùng nhân đặc (bỏ qua bóng mờ/glow xung quanh) và cho phép lệch viền nhẹ">
+            <input type="checkbox" id="smartCoreChk" checked onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
+            <span>Chống lệch bóng/glow</span>
           </label>
           <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Bật nếu asset được export bình thường nhưng trong PSD lại lật ngược trái/phải">
             <input type="checkbox" id="allowFlipChk" onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
-            <span>Cho phép khớp lật ngang (Flip X)</span>
+            <span>Khớp lật ngang (Flip X)</span>
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Cho phép tự xoay 90° / 180° / 270° khi so khớp (chậm hơn một chút)">
+            <input type="checkbox" id="allowRotateChk" onchange="runVisualScan()" class="rounded bg-slate-800 border-slate-600">
+            <span>Khớp xoay 90°</span>
           </label>
           <div class="flex items-center gap-1.5 text-xs text-slate-300">
+            <span>Chế độ:</span>
+            <select id="matchModeSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs" title="Chuẩn cân bằng hình dáng + màu + nét. Ưu tiên cấu trúc hữu ích khi PSD có blend/tint/lighting khác asset">
+              <option value="standard" selected>Chuẩn (Hình + Màu + Nét)</option>
+              <option value="structure">Ưu tiên cấu trúc (Chịu đổi màu)</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-1.5 text-xs text-slate-300">
             <span>Ngưỡng khớp:</span>
-            <select id="thresholdSelect" onchange="runVisualScan()" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-xs">
-              <option value="82" selected>82% (Tiêu chuẩn)</option>
-              <option value="75">75% (Nới lỏng hiệu ứng/bóng)</option>
-              <option value="68">68% (Rất thoáng)</option>
-              <option value="90">90% (Chặt chẽ)</option>
+            <select id="thresholdSelect" onchange="applyThresholdChange()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs">
+              <option value="80" selected>80% (Tiêu chuẩn)</option>
+              <option value="72">72% (Nới lỏng hiệu ứng/bóng)</option>
+              <option value="65">65% (Rất thoáng)</option>
+              <option value="88">88% (Chặt chẽ)</option>
             </select>
           </div>
         </div>
@@ -177,6 +202,7 @@
             <option value="ISSUE">Chỉ hiện Thiếu + Gần giống</option>
             <option value="ERR">Chỉ hiện Thiếu trong PSD (❌)</option>
             <option value="WARN">Chỉ hiện Gần giống (⚠️)</option>
+            <option value="DUP">Chỉ hiện Nghi trùng Layer</option>
             <option value="OK">Chỉ hiện Có trong PSD (✅)</option>
           </select>
         </div>
@@ -351,7 +377,7 @@
 
   <!-- Modal xem phóng to & so sánh trực tiếp -->
   <div id="compareModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) closeCompareModal()">
-    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-5 space-y-4 shadow-2xl">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between border-b border-slate-800 pb-3">
         <h3 id="modalTitle" class="text-sm font-bold text-sky-300">So sánh chi tiết hình ảnh</h3>
         <button onclick="closeCompareModal()" class="text-slate-400 hover:text-white text-sm px-2 py-1">✕ Đóng</button>
@@ -362,7 +388,9 @@
 
 <script>
   const SIG_SIZE = 32;
-  const PATCH_SIZE = 16;
+  const MAX_THUMB = 220;
+  const MAX_COMP_DIM = 2560;
+  const HIST_BINS = 4; // 4x4x4 = 64 bins
   const VALID_IMAGE_EXT = /\.(png|webp|jpe?g|gif|bmp|svg)$/i;
   const BLEND_MODE_MAP = {
     'normal': 'source-over',
@@ -373,10 +401,6 @@
     'lighten': 'lighten',
     'color dodge': 'color-dodge',
     'color burn': 'color-burn',
-    'linear dodge': 'lighter',
-    'add': 'lighter',
-    'darker color': 'darken',
-    'lighter color': 'lighten',
     'hard light': 'hard-light',
     'soft light': 'soft-light',
     'difference': 'difference',
@@ -394,12 +418,16 @@
   let assetVisualItems = [];
   let scanResults = [];
   let qaNotesMap = new Map(); // Lưu ghi chú theo path để không mất khi re-scan
+  let manualStatusMap = new Map(); // Lưu trạng thái QA ghi đè thủ công ('OK' | 'ERR')
   let isDrawerOpen = false;
   let scoreSortMode = 'NONE'; // 'NONE' | 'ASC' | 'DESC'
   let activeMainTab = 'visual';
   let selectedFontFilter = '';
   let ocrRunning = false;
   let ocrAbort = false;
+  let currentModalResultIdx = -1;
+  let currentModalViewMode = 'side'; // 'side' | 'overlay' | 'diff'
+  let currentModalOverlayAlpha = 50;
 
   // Khôi phục danh sách Font Base & từ khóa bỏ qua OCR đã lưu
   (function initFontBaseStorage() {
@@ -428,6 +456,34 @@
     return new Promise(resolve => setTimeout(resolve, 0));
   }
 
+  function safeCopyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+    }
+    return fallbackCopyText(text);
+  }
+
+  function fallbackCopyText(text) {
+    return new Promise((resolve, reject) => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('execCommand copy failed'));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
   function setStatus(visible, text = '', pct = 0) {
     const banner = document.getElementById('scanStatusBanner');
     if (!visible) {
@@ -439,22 +495,21 @@
     document.getElementById('scanStatusBar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
   }
 
-  // Cắt viền trong suốt để so sánh thuần túy nội dung hình ảnh, bỏ qua khoảng trống thừa & kích thước px
-  function getTrimmedBounds(canvas, customThreshold = null) {
+  // ==================== XỬ LÝ ẢNH & CHỮ KÝ THỊ GIÁC V2 ====================
+  // Tìm bounding box vùng có nội dung, có thể lọc bỏ hạt bụi/nhiễu alpha rất nhỏ (1-2px) cách xa vật thể
+  function getTrimmedBounds(canvas, alphaThreshold = 14, stripStrayDust = false) {
     const w = canvas.width;
     const h = canvas.height;
     if (!w || !h) return null;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const data = ctx.getImageData(0, 0, w, h).data;
 
-    const findBounds = (alphaThreshold) => {
+    const findBoundsRaw = (thresh) => {
       let minX = w, minY = h, maxX = -1, maxY = -1;
-      const step = (w * h > 2000000) ? 2 : 1;
-
-      for (let y = 0; y < h; y += step) {
+      for (let y = 0; y < h; y++) {
         const rowOffset = y * w * 4;
-        for (let x = 0; x < w; x += step) {
-          if (data[rowOffset + x * 4 + 3] > alphaThreshold) {
+        for (let x = 0; x < w; x++) {
+          if (data[rowOffset + x * 4 + 3] > thresh) {
             if (x < minX) minX = x;
             if (x > maxX) maxX = x;
             if (y < minY) minY = y;
@@ -463,657 +518,743 @@
         }
       }
       if (maxX < minX || maxY < minY) return null;
-      const x0 = Math.max(0, minX - (step > 1 ? step : 0));
-      const y0 = Math.max(0, minY - (step > 1 ? step : 0));
-      const x1 = Math.min(w - 1, maxX + (step > 1 ? step : 0));
-      const y1 = Math.min(h - 1, maxY + (step > 1 ? step : 0));
-      return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
     };
 
-    if (customThreshold !== null) return findBounds(customThreshold);
-    return findBounds(14) || findBounds(2);
-  }
+    const base = findBoundsRaw(alphaThreshold) || (alphaThreshold > 2 ? findBoundsRaw(2) : null);
+    if (!base || !stripStrayDust || (base.w < 24 && base.h < 24)) return base;
 
-  function computeSignedGradients(arr, size) {
-    const total = size * size;
-    const gx = new Float32Array(total);
-    const gy = new Float32Array(total);
-    for (let y = 0; y < size; y++) {
-      const yPrev = y > 0 ? y - 1 : 0;
-      const yNext = y < size - 1 ? y + 1 : size - 1;
-      for (let x = 0; x < size; x++) {
-        const xPrev = x > 0 ? x - 1 : 0;
-        const xNext = x < size - 1 ? x + 1 : size - 1;
-        const i = y * size + x;
-        gx[i] = (arr[y * size + xNext] - arr[y * size + xPrev]) * 0.5;
-        gy[i] = (arr[yNext * size + x] - arr[yPrev * size + x]) * 0.5;
-      }
-    }
-    return { gx, gy };
-  }
-
-  function blurFloatGrid(src, size) {
-    const out = new Float32Array(size * size);
-    for (let y = 0; y < size; y++) {
-      const y0 = y > 0 ? y - 1 : 0;
-      const y2 = y < size - 1 ? y + 1 : size - 1;
-      for (let x = 0; x < size; x++) {
-        const x0 = x > 0 ? x - 1 : 0;
-        const x2 = x < size - 1 ? x + 1 : size - 1;
-        const sum =
-          src[y0 * size + x0] + 2 * src[y0 * size + x] + src[y0 * size + x2] +
-          2 * src[y * size + x0] + 4 * src[y * size + x] + 2 * src[y * size + x2] +
-          src[y2 * size + x0] + 2 * src[y2 * size + x] + src[y2 * size + x2];
-        out[y * size + x] = sum / 16;
-      }
-    }
-    return out;
-  }
-
-  function blurRgbaGrid(sig, size) {
-    const out = new Uint8ClampedArray(size * size * 4);
-    for (let y = 0; y < size; y++) {
-      const y0 = y > 0 ? y - 1 : 0;
-      const y2 = y < size - 1 ? y + 1 : size - 1;
-      for (let x = 0; x < size; x++) {
-        const x0 = x > 0 ? x - 1 : 0;
-        const x2 = x < size - 1 ? x + 1 : size - 1;
-        const idxOut = (y * size + x) * 4;
-        const coords = [
-          [y0, x0, 1], [y0, x, 2], [y0, x2, 1],
-          [y, x0, 2], [y, x, 4], [y, x2, 2],
-          [y2, x0, 1], [y2, x, 2], [y2, x2, 1]
-        ];
-        for (let c = 0; c < 4; c++) {
-          let sum = 0;
-          for (let k = 0; k < 9; k++) {
-            const p = (coords[k][0] * size + coords[k][1]) * 4 + c;
-            sum += sig[p] * coords[k][2];
-          }
-          out[idxOut + c] = Math.round(sum / 16);
+    // Đếm mật độ pixel dọc theo mỗi hàng/cột để cắt bỏ điểm bụi lạc 1px ngoài rìa xa
+    const rowCounts = new Uint32Array(h);
+    const colCounts = new Uint32Array(w);
+    let totalActive = 0;
+    for (let y = base.y; y < base.y + base.h; y++) {
+      const rowOffset = y * w * 4;
+      for (let x = base.x; x < base.x + base.w; x++) {
+        if (data[rowOffset + x * 4 + 3] > alphaThreshold) {
+          rowCounts[y]++;
+          colCounts[x]++;
+          totalActive++;
         }
       }
     }
+    if (totalActive < 60) return base;
+
+    const isSparseRow = (y) => rowCounts[y] <= 2;
+    const isSparseCol = (x) => colCounts[x] <= 2;
+
+    let nx0 = base.x, nx1 = base.x + base.w - 1;
+    let ny0 = base.y, ny1 = base.y + base.h - 1;
+    // Chỉ cắt các rìa có khoảng trống rõ rệt (>3px toàn 0) sau 1-2px bụi
+    const trimEdge = (start, end, dir, isSparse, counts) => {
+      let cur = start;
+      let removed = 0;
+      const limit = Math.max(4, Math.floor(Math.abs(end - start) * 0.25));
+      while (cur * dir < end * dir && removed < limit) {
+        if (counts[cur] === 0) {
+          cur += dir;
+          removed++;
+          continue;
+        }
+        if (isSparse(cur)) {
+          // Xem tiếp 3 pixel kế có khoảng trống không (dấu hiệu bụi rời)
+          let hasGap = false;
+          for (let k = 1; k <= 4 && (cur + k * dir) * dir < end * dir; k++) {
+            if (counts[cur + k * dir] === 0) { hasGap = true; break; }
+          }
+          if (hasGap) {
+            cur += dir;
+            removed++;
+            continue;
+          }
+        }
+        break;
+      }
+      return cur;
+    };
+
+    const tx0 = trimEdge(nx0, nx1, 1, isSparseCol, colCounts);
+    const tx1 = trimEdge(nx1, tx0, -1, isSparseCol, colCounts);
+    const ty0 = trimEdge(ny0, ny1, 1, isSparseRow, rowCounts);
+    const ty1 = trimEdge(ny1, ty0, -1, isSparseRow, rowCounts);
+
+    // Đảm bảo vẫn giữ >= 94% tổng pixel nội dung
+    let kept = 0;
+    for (let y = ty0; y <= ty1; y++) {
+      const rowOffset = y * w * 4;
+      for (let x = tx0; x <= tx1; x++) {
+        if (data[rowOffset + x * 4 + 3] > alphaThreshold) kept++;
+      }
+    }
+    if (kept >= totalActive * 0.94 && tx1 >= tx0 + 1 && ty1 >= ty0 + 1) {
+      return { x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 };
+    }
+    return base;
+  }
+
+  // Resize theo từng bước giảm đôi (mip-map step-down) để chống răng cưa khi thu nhỏ ảnh độ phân giải cao
+  function drawRegionMipMapped(sourceCanvas, sx, sy, sw, sh, dstW, dstH) {
+    let curW = Math.max(1, Math.round(sw));
+    let curH = Math.max(1, Math.round(sh));
+
+    let curCanvas = document.createElement('canvas');
+    curCanvas.width = curW;
+    curCanvas.height = curH;
+    let cCtx = curCanvas.getContext('2d');
+    cCtx.imageSmoothingEnabled = true;
+    cCtx.imageSmoothingQuality = 'high';
+    cCtx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, curW, curH);
+
+    while (curW > dstW * 2 || curH > dstH * 2) {
+      const nextW = curW > dstW * 2 ? Math.max(dstW, Math.round(curW * 0.5)) : curW;
+      const nextH = curH > dstH * 2 ? Math.max(dstH, Math.round(curH * 0.5)) : curH;
+      const nextCanvas = document.createElement('canvas');
+      nextCanvas.width = nextW;
+      nextCanvas.height = nextH;
+      const nCtx = nextCanvas.getContext('2d');
+      nCtx.imageSmoothingEnabled = true;
+      nCtx.imageSmoothingQuality = 'high';
+      nCtx.drawImage(curCanvas, 0, 0, curW, curH, 0, 0, nextW, nextH);
+      curCanvas = nextCanvas;
+      curW = nextW;
+      curH = nextH;
+    }
+
+    const out = document.createElement('canvas');
+    out.width = dstW;
+    out.height = dstH;
+    const oCtx = out.getContext('2d', { willReadFrequently: true });
+    oCtx.imageSmoothingEnabled = true;
+    oCtx.imageSmoothingQuality = 'high';
+    oCtx.drawImage(curCanvas, 0, 0, curW, curH, 0, 0, dstW, dstH);
     return out;
   }
 
-  function buildGridFeatures(sourceCanvas, sx, sy, sw, sh, size, withBlur = false) {
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, size, size);
-    const sig = ctx.getImageData(0, 0, size, size).data;
+  // Tạo vector đặc trưng cho 1 vùng crop (RGBA + Sobel gx/gy + Luminance stats + 64-bin RGB Histogram)
+  function buildSignatureFromCrop(sourceCanvas, trim) {
+    const sigCanvas = drawRegionMipMapped(sourceCanvas, trim.x, trim.y, trim.w, trim.h, SIG_SIZE, SIG_SIZE);
+    const sig = sigCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, SIG_SIZE, SIG_SIZE).data;
 
-    const total = size * size;
-    const alpha = new Float32Array(total);
+    const total = SIG_SIZE * SIG_SIZE;
     const lum = new Float32Array(total);
+    const alpha = new Float32Array(total);
+    const hist = new Float32Array(HIST_BINS * HIST_BINS * HIST_BINS);
+
     let opaqueCount = 0;
+    let activeWeightSum = 0;
+    let lumWeightedSum = 0;
+    let histWeightSum = 0;
+    const binScale = HIST_BINS / 256;
 
     for (let i = 0; i < total; i++) {
       const idx = i * 4;
+      const r = sig[idx];
+      const g = sig[idx + 1];
+      const b = sig[idx + 2];
       const a = sig[idx + 3] / 255;
       alpha[i] = a;
       if (a > 0.92) opaqueCount++;
-      const l = (0.299 * sig[idx] + 0.587 * sig[idx + 1] + 0.114 * sig[idx + 2]) / 255;
+
+      const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
       lum[i] = l * a;
+
+      if (a > 0.1) {
+        activeWeightSum += a;
+        lumWeightedSum += l * a;
+        const br = Math.min(HIST_BINS - 1, (r * binScale) | 0);
+        const bg = Math.min(HIST_BINS - 1, (g * binScale) | 0);
+        const bb = Math.min(HIST_BINS - 1, (b * binScale) | 0);
+        hist[(br * HIST_BINS + bg) * HIST_BINS + bb] += a;
+        histWeightSum += a;
+      }
     }
 
-    const lGrad = computeSignedGradients(lum, size);
-    const aGrad = computeSignedGradients(alpha, size);
+    if (histWeightSum > 0) {
+      for (let i = 0; i < hist.length; i++) hist[i] /= histWeightSum;
+    }
 
-    const result = {
-      size,
-      sig,
-      alpha,
-      lum,
-      lgx: lGrad.gx,
-      lgy: lGrad.gy,
-      agx: aGrad.gx,
-      agy: aGrad.gy,
-      isOpaque: (opaqueCount / total) > 0.96,
-      aspect: sw / Math.max(1, sh)
+    const lumMean = activeWeightSum > 0 ? (lumWeightedSum / activeWeightSum) : 0;
+    let lumVarSum = 0;
+    for (let i = 0; i < total; i++) {
+      const a = alpha[i];
+      if (a > 0.1) {
+        const l = lum[i] / a;
+        const d = l - lumMean;
+        lumVarSum += d * d * a;
+      }
+    }
+    const lumStd = activeWeightSum > 0 ? Math.sqrt(lumVarSum / activeWeightSum) : 0;
+
+    // Sobel 3x3 gradient (gx, gy) trên luminance đã nhân alpha để bắt cả hình viền lẫn chi tiết bên trong
+    const gx = new Float32Array(total);
+    const gy = new Float32Array(total);
+    const grad = new Float32Array(total);
+    let edgeActiveCount = 0;
+    let gradEnergy = 0;
+
+    const atLum = (x, y) => {
+      const cx = x < 0 ? 0 : (x >= SIG_SIZE ? SIG_SIZE - 1 : x);
+      const cy = y < 0 ? 0 : (y >= SIG_SIZE ? SIG_SIZE - 1 : y);
+      return lum[cy * SIG_SIZE + cx];
     };
 
-    if (withBlur) {
-      const bAlpha = blurFloatGrid(alpha, size);
-      const bLum = blurFloatGrid(lum, size);
-      const bLGrad = computeSignedGradients(bLum, size);
-      const bAGrad = computeSignedGradients(bAlpha, size);
-      result.blur = {
-        size,
-        sig: blurRgbaGrid(sig, size),
-        alpha: bAlpha,
-        lum: bLum,
-        lgx: bLGrad.gx,
-        lgy: bLGrad.gy,
-        agx: bAGrad.gx,
-        agy: bAGrad.gy,
-        isOpaque: result.isOpaque
-      };
-    }
+    for (let y = 0; y < SIG_SIZE; y++) {
+      for (let x = 0; x < SIG_SIZE; x++) {
+        const i = y * SIG_SIZE + x;
+        const tl = atLum(x - 1, y - 1), tc = atLum(x, y - 1), tr = atLum(x + 1, y - 1);
+        const ml = atLum(x - 1, y),                          mr = atLum(x + 1, y);
+        const bl = atLum(x - 1, y + 1), bc = atLum(x, y + 1), br = atLum(x + 1, y + 1);
 
-    return result;
-  }
+        const sx = (-tl + tr - 2 * ml + 2 * mr - bl + br) * 0.25;
+        const sy = (-tl - 2 * tc - tr + bl + 2 * bc + br) * 0.25;
+        const mag = Math.hypot(sx, sy);
 
-  // So sánh 2 lưới đặc trưng có kích thước size × size (hỗ trợ lật ngang Flip X và dịch chuyển dx, dy)
-  function compareGrid(gA, gB, flipX = false, dx = 0, dy = 0) {
-    const size = gA.size;
-    const a = gA.sig;
-    const b = gB.sig;
-    const alA = gA.alpha;
-    const alB = gB.alpha;
-    const lumA = gA.lum;
-    const lumB = gB.lum;
-    const lgxA = gA.lgx;
-    const lgyA = gA.lgy;
-    const lgxB = gB.lgx;
-    const lgyB = gB.lgy;
-    const agxA = gA.agx;
-    const agyA = gA.agy;
-    const agxB = gB.agx;
-    const agyB = gB.agy;
-
-    let alphaInter = 0;
-    let alphaUnion = 0;
-    let wSum = 0;
-    let overlapWeightSum = 0;
-    let colorDiffSum = 0;
-    let colorSqSum = 0;
-
-    let sumLumA = 0, sumLumB = 0;
-    let sumLumA2 = 0, sumLumB2 = 0;
-    let sumLumAB = 0;
-
-    let lGradDot = 0, lGradNormA = 0, lGradNormB = 0;
-    let aGradDot = 0, aGradNormA = 0, aGradNormB = 0;
-
-    for (let y = 0; y < size; y++) {
-      const row = y * size;
-      const yb = y + dy;
-      const inY = yb >= 0 && yb < size;
-      const rowB = yb * size;
-
-      for (let x = 0; x < size; x++) {
-        const idxA = row + x;
-        const xb = (flipX ? (size - 1 - x) : x) + dx;
-        const inBounds = inY && xb >= 0 && xb < size;
-        const idxB = inBounds ? (rowB + xb) : -1;
-
-        const a1 = alA[idxA];
-        const a2 = inBounds ? alB[idxB] : 0;
-        const minA = a1 < a2 ? a1 : a2;
-        const maxA = a1 > a2 ? a1 : a2;
-        alphaInter += minA;
-        alphaUnion += maxA;
-
-        const agx2 = inBounds ? (flipX ? -agxB[idxB] : agxB[idxB]) : 0;
-        const agy2 = inBounds ? agyB[idxB] : 0;
-        aGradDot += agxA[idxA] * agx2 + agyA[idxA] * agy2;
-        aGradNormA += agxA[idxA] * agxA[idxA] + agyA[idxA] * agyA[idxA];
-        aGradNormB += agx2 * agx2 + agy2 * agy2;
-
-        if (maxA > 0.06) {
-          const w = maxA;
-          wSum += w;
-
-          const l1 = lumA[idxA];
-          const l2 = inBounds ? lumB[idxB] : 0;
-          sumLumA += l1 * w;
-          sumLumB += l2 * w;
-          sumLumA2 += l1 * l1 * w;
-          sumLumB2 += l2 * l2 * w;
-          sumLumAB += l1 * l2 * w;
-
-          const lgx2 = inBounds ? (flipX ? -lgxB[idxB] : lgxB[idxB]) : 0;
-          const lgy2 = inBounds ? lgyB[idxB] : 0;
-          lGradDot += (lgxA[idxA] * lgx2 + lgyA[idxA] * lgy2) * w;
-          lGradNormA += (lgxA[idxA] * lgxA[idxA] + lgyA[idxA] * lgyA[idxA]) * w;
-          lGradNormB += (lgx2 * lgx2 + lgy2 * lgy2) * w;
-
-          if (inBounds && a1 > 0.06 && a2 > 0.06) {
-            const pA = idxA * 4;
-            const pB = idxB * 4;
-            const dr = (a[pA] - b[pB]) / 255;
-            const dg = (a[pA + 1] - b[pB + 1]) / 255;
-            const db = (a[pA + 2] - b[pB + 2]) / 255;
-            const l1Diff = (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) / 3;
-            const sqDiff = (dr * dr + dg * dg + db * db) / 3;
-            overlapWeightSum += minA;
-            colorDiffSum += l1Diff * minA;
-            colorSqSum += sqDiff * minA;
-          }
+        gx[i] = sx;
+        gy[i] = sy;
+        grad[i] = mag;
+        if (alpha[i] > 0.1 || mag > 0.04) {
+          gradEnergy += mag * mag;
+          if (mag > 0.08) edgeActiveCount++;
         }
       }
     }
 
-    const alphaIoU = alphaUnion > 0 ? (alphaInter / alphaUnion) : 0;
-
-    let colorSim = 0;
-    if (wSum > 0) {
-      const missW = Math.max(0, wSum - overlapWeightSum);
-      const meanL1 = (colorDiffSum + missW) / wSum;
-      const rmse = Math.sqrt((colorSqSum + missW) / wSum);
-      colorSim = Math.max(0, 1 - (meanL1 * 0.5 + rmse * 0.5) * 1.15);
-    }
-
-    let lumSim = 0;
-    if (wSum > 0) {
-      const meanA = sumLumA / wSum;
-      const meanB = sumLumB / wSum;
-      const varA = Math.max(0, (sumLumA2 / wSum) - meanA * meanA);
-      const varB = Math.max(0, (sumLumB2 / wSum) - meanB * meanB);
-      const cov = (sumLumAB / wSum) - meanA * meanB;
-      if (varA < 1e-4 && varB < 1e-4) {
-        lumSim = 1.0;
-      } else if (varA < 1e-4 || varB < 1e-4) {
-        lumSim = 0.0;
-      } else {
-        lumSim = Math.max(0, Math.min(1, cov / Math.sqrt(varA * varB)));
-      }
-    }
-
-    let lGradSim = 0;
-    if (lGradNormA < 1e-4 && lGradNormB < 1e-4) {
-      lGradSim = 1.0;
-    } else if (lGradNormA < 1e-4 || lGradNormB < 1e-4) {
-      lGradSim = 0.0;
-    } else {
-      lGradSim = Math.max(0, Math.min(1, lGradDot / Math.sqrt(lGradNormA * lGradNormB)));
-    }
-
-    let aGradSim = 1.0;
-    if (aGradNormA >= 1e-4 || aGradNormB >= 1e-4) {
-      if (aGradNormA < 1e-4 || aGradNormB < 1e-4) {
-        aGradSim = 0.0;
-      } else {
-        aGradSim = Math.max(0, Math.min(1, aGradDot / Math.sqrt(aGradNormA * aGradNormB)));
-      }
-    }
-
-    if (gA.isOpaque && gB.isOpaque) {
-      return colorSim * 0.30 + lumSim * 0.35 + lGradSim * 0.35;
-    }
-    const shapeSim = alphaIoU * 0.60 + aGradSim * 0.40;
-    return shapeSim * 0.30 + colorSim * 0.26 + lumSim * 0.22 + lGradSim * 0.22;
-  }
-
-  function calcRatioPenalty(aspectA, aspectB) {
-    const ratioDiff = Math.max(aspectA, aspectB) / Math.max(0.01, Math.min(aspectA, aspectB));
-    if (ratioDiff > 2.5) {
-      return Math.max(0.4, 0.68 - (ratioDiff - 2.5) * 0.15);
-    }
-    if (ratioDiff > 1.6) {
-      return 0.91 - (ratioDiff - 1.6) * 0.25;
-    }
-    if (ratioDiff > 1.25) {
-      return 1.0 - (ratioDiff - 1.25) * 0.25;
-    }
-    return 1.0;
-  }
-
-  // Tạo chữ ký hình ảnh đa độ phân giải (32x32 + 16x16 + Lõi cắt glow + 9-slice caps + Thumbnail)
-  function extractVisualFingerprint(sourceCanvas) {
-    const trim = getTrimmedBounds(sourceCanvas);
-    if (!trim || trim.w < 2 || trim.h < 2) return null;
-
-    const g32 = buildGridFeatures(sourceCanvas, trim.x, trim.y, trim.w, trim.h, SIG_SIZE, true);
-    const g16 = buildGridFeatures(sourceCanvas, trim.x, trim.y, trim.w, trim.h, PATCH_SIZE, false);
-    const aspect = trim.w / trim.h;
-
-    // Lõi cứng (alpha > 42) để không bị viền glow mờ làm lệch tâm khi PSD có glow rộng hơn asset
-    let core32 = null;
-    const coreTrim = getTrimmedBounds(sourceCanvas, 42);
-    if (coreTrim && coreTrim.w >= 4 && coreTrim.h >= 4) {
-      const areaRatio = (coreTrim.w * coreTrim.h) / (trim.w * trim.h);
-      if (areaRatio < 0.72) {
-        core32 = buildGridFeatures(sourceCanvas, coreTrim.x, coreTrim.y, coreTrim.w, coreTrim.h, SIG_SIZE, true);
-      }
-    }
-
-    // Chữ ký 9-slice cho thanh bar ngang hoặc dọc
-    let hSlice = null;
-    if (trim.w >= trim.h * 1.15) {
-      const capW = Math.max(2, Math.min(Math.round(trim.w * 0.45), Math.round(trim.h * 0.65)));
-      const midW = Math.max(2, Math.round(trim.w * 0.16));
-      const midX = trim.x + Math.max(0, Math.round((trim.w - midW) * 0.5));
-      hSlice = {
-        left: buildGridFeatures(sourceCanvas, trim.x, trim.y, capW, trim.h, PATCH_SIZE, false),
-        mid: buildGridFeatures(sourceCanvas, midX, trim.y, midW, trim.h, PATCH_SIZE, false),
-        right: buildGridFeatures(sourceCanvas, trim.x + trim.w - capW, trim.y, capW, trim.h, PATCH_SIZE, false)
-      };
-    }
-
-    let vSlice = null;
-    if (trim.h >= trim.w * 1.15) {
-      const capH = Math.max(2, Math.min(Math.round(trim.h * 0.45), Math.round(trim.w * 0.65)));
-      const midH = Math.max(2, Math.round(trim.h * 0.16));
-      const midY = trim.y + Math.max(0, Math.round((trim.h - midH) * 0.5));
-      vSlice = {
-        top: buildGridFeatures(sourceCanvas, trim.x, trim.y, trim.w, capH, PATCH_SIZE, false),
-        mid: buildGridFeatures(sourceCanvas, trim.x, midY, trim.w, midH, PATCH_SIZE, false),
-        bot: buildGridFeatures(sourceCanvas, trim.x, trim.y + trim.h - capH, trim.w, capH, PATCH_SIZE, false)
-      };
-    }
-
-    // Thumbnail giữ nguyên tỷ lệ để QA đối chiếu
-    const maxThumb = 144;
-    const scale = Math.min(maxThumb / trim.w, maxThumb / trim.h, 1);
-    const tw = Math.max(1, Math.round(trim.w * scale));
-    const th = Math.max(1, Math.round(trim.h * scale));
-    const thumbCanvas = document.createElement('canvas');
-    thumbCanvas.width = tw;
-    thumbCanvas.height = th;
-    const tCtx = thumbCanvas.getContext('2d');
-    tCtx.imageSmoothingEnabled = true;
-    tCtx.imageSmoothingQuality = 'high';
-    tCtx.drawImage(sourceCanvas, trim.x, trim.y, trim.w, trim.h, 0, 0, tw, th);
+    const edgeDensity = activeWeightSum > 0 ? (edgeActiveCount / Math.max(1, activeWeightSum)) : 0;
 
     return {
-      g32,
-      g16,
-      core32,
-      hSlice,
-      vSlice,
-      isOpaque: g32.isOpaque,
-      aspect,
+      sig,
+      alpha,
+      lum,
+      gx,
+      gy,
+      grad,
+      gradNorm: Math.sqrt(gradEnergy),
+      lumMean,
+      lumStd,
+      hist,
+      edgeDensity,
+      opaqueFrac: opaqueCount / total,
+      aspect: trim.w / trim.h,
       trimW: trim.w,
-      trimH: trim.h,
+      trimH: trim.h
+    };
+  }
+
+  // Tạo chữ ký hình ảnh v2 (Full Trim + Optional Core Trim + Thumbnail sắc nét)
+  function extractVisualFingerprint(sourceCanvas) {
+    const trim = getTrimmedBounds(sourceCanvas, 14, true);
+    if (!trim || trim.w < 2 || trim.h < 2) return null;
+
+    const fullSig = buildSignatureFromCrop(sourceCanvas, trim);
+
+    // Core trim (alpha > 96) để khớp chính xác ngay cả khi 1 bên có bóng mờ / outer glow rộng
+    let core = null;
+    const coreTrim = getTrimmedBounds(sourceCanvas, 96, true);
+    if (coreTrim && coreTrim.w >= 4 && coreTrim.h >= 4) {
+      const wShrink = 1 - (coreTrim.w / trim.w);
+      const hShrink = 1 - (coreTrim.h / trim.h);
+      if (wShrink >= 0.07 || hShrink >= 0.07) {
+        core = buildSignatureFromCrop(sourceCanvas, coreTrim);
+      }
+    }
+
+    // Thumbnail giữ nguyên tỷ lệ (sharp mip-map)
+    const scale = Math.min(MAX_THUMB / trim.w, MAX_THUMB / trim.h, 1);
+    const tw = Math.max(1, Math.round(trim.w * scale));
+    const th = Math.max(1, Math.round(trim.h * scale));
+    const thumbCanvas = drawRegionMipMapped(sourceCanvas, trim.x, trim.y, trim.w, trim.h, tw, th);
+
+    return {
+      ...fullSig,
+      core,
+      fullTrim: trim,
       thumb: thumbCanvas.toDataURL('image/png')
     };
   }
 
-  function compareNineSlice(fpA, fpB, flipX = false) {
-    let best = 0;
+  // So sánh 2 chữ ký (hỗ trợ flipX, xoay 0/90/180/270 độ, dịch chuyển dx/dy, và mode 'standard' | 'structure')
+  function compareSignatures(sigA, sigB, opts = {}) {
+    const flipX = !!opts.flipX;
+    const rot = opts.rot || 0; // 0: 0°, 1: 90° CW, 2: 180°, 3: 270° CW
+    const dx = opts.dx || 0;
+    const dy = opts.dy || 0;
+    const mode = opts.mode || 'standard'; // 'standard' | 'structure'
 
-    if (fpA.hSlice && fpB.hSlice) {
-      const maxAsp = Math.max(fpA.aspect, fpB.aspect);
-      const minAsp = Math.min(fpA.aspect, fpB.aspect);
-      if (maxAsp >= 2.2 && (maxAsp / Math.max(0.01, minAsp)) >= 1.35) {
-        const sL = compareGrid(fpA.hSlice.left, flipX ? fpB.hSlice.right : fpB.hSlice.left, flipX, 0, 0);
-        const sM = compareGrid(fpA.hSlice.mid, fpB.hSlice.mid, flipX, 0, 0);
-        const sR = compareGrid(fpA.hSlice.right, flipX ? fpB.hSlice.left : fpB.hSlice.right, flipX, 0, 0);
-        const minPart = Math.min(sL, sM, sR);
-        const avgPart = sL * 0.375 + sM * 0.25 + sR * 0.375;
-        const score = minPart < 0.45 ? avgPart * 0.72 : avgPart * 0.96;
-        if (score > best) best = score;
-      }
-    }
+    const a = sigA.sig;
+    const b = sigB.sig;
+    const alA = sigA.alpha;
+    const alB = sigB.alpha;
+    const lumA = sigA.lum;
+    const lumB = sigB.lum;
+    const gxA = sigA.gx, gyA = sigA.gy;
+    const gxB = sigB.gx, gyB = sigB.gy;
 
-    if (fpA.vSlice && fpB.vSlice) {
-      const maxInvAsp = Math.max(1 / fpA.aspect, 1 / fpB.aspect);
-      const minInvAsp = Math.min(1 / fpA.aspect, 1 / fpB.aspect);
-      if (maxInvAsp >= 2.2 && (maxInvAsp / Math.max(0.01, minInvAsp)) >= 1.35) {
-        const sT = compareGrid(fpA.vSlice.top, fpB.vSlice.top, flipX, 0, 0);
-        const sM = compareGrid(fpA.vSlice.mid, fpB.vSlice.mid, flipX, 0, 0);
-        const sB = compareGrid(fpA.vSlice.bot, fpB.vSlice.bot, flipX, 0, 0);
-        const minPart = Math.min(sT, sM, sB);
-        const avgPart = sT * 0.375 + sM * 0.25 + sB * 0.375;
-        const score = minPart < 0.45 ? avgPart * 0.72 : avgPart * 0.96;
-        if (score > best) best = score;
-      }
-    }
+    let alphaInter = 0;
+    let alphaUnion = 0;
 
-    return Math.max(0, Math.min(96, Math.round(best * 100)));
-  }
+    let colorDiffWeighted = 0;
+    let colorWeightSum = 0;
 
-  // Pha 1 (nhanh): tính điểm chuẩn 32x32 + lưới thô 16x16 + lõi glow + 9-slice
-  function compareVisualCoarse(fpA, fpB, flipX = false) {
-    const ratioPen = calcRatioPenalty(fpA.aspect, fpB.aspect);
-    const exact32 = compareGrid(fpA.g32, fpB.g32, flipX, 0, 0) * ratioPen;
-    const coarse16 = compareGrid(fpA.g16, fpB.g16, flipX, 0, 0) * ratioPen;
+    let dotGrad = 0;
+    let normGradA = 0;
+    let normGradB = 0;
+    let dotMag = 0;
+    let normMagA = 0;
+    let normMagB = 0;
 
-    let best = Math.max(exact32 * 100, coarse16 * 96);
+    let sumLA = 0, sumLB = 0, jointLumW = 0;
+    let jointCount = 0;
 
-    if (fpA.core32 || fpB.core32) {
-      const cA = fpA.core32 || fpA.g32;
-      const cB = fpB.core32 || fpB.g32;
-      const cPen = calcRatioPenalty(cA.aspect, cB.aspect);
-      const coreScore = compareGrid(cA, cB, flipX, 0, 0) * cPen * 97;
-      if (coreScore > best) best = coreScore;
-    }
+    // Pass 1: IoU + Perceptual Redmean Color + Gradient Cosine + Mean lum trên vùng chung
+    for (let y = 0; y < SIG_SIZE; y++) {
+      const sy = y + dy;
+      const inY = sy >= 0 && sy < SIG_SIZE;
+      const rowA = y * SIG_SIZE;
 
-    const nineScore = compareNineSlice(fpA, fpB, flipX);
-    if (nineScore > best) best = nineScore;
+      for (let x = 0; x < SIG_SIZE; x++) {
+        const iA = rowA + x;
+        const a1 = alA[iA];
 
-    return Math.max(0, Math.min(100, Math.round(best)));
-  }
+        let sx = x + dx;
+        let a2 = 0;
+        let iB = -1;
 
-  // Pha 2 (tinh chỉnh cho top ứng viên): căn chỉnh dịch chuyển ±2px trên lưới làm mượt (chống lệch nét chữ/shadow)
-  function compareVisualFine(fpA, fpB, flipX = false, coarseScore = 0) {
-    let best = coarseScore;
-    const ratioPen = calcRatioPenalty(fpA.aspect, fpB.aspect);
-    const bA = fpA.g32.blur;
-    const bB = fpB.g32.blur;
+        if (inY && sx >= 0 && sx < SIG_SIZE) {
+          let tx = flipX ? (SIG_SIZE - 1 - sx) : sx;
+          let bx, by;
+          if (rot === 0) { bx = tx; by = sy; }
+          else if (rot === 1) { bx = SIG_SIZE - 1 - sy; by = tx; }
+          else if (rot === 2) { bx = SIG_SIZE - 1 - tx; by = SIG_SIZE - 1 - sy; }
+          else { bx = sy; by = SIG_SIZE - 1 - tx; }
+          iB = by * SIG_SIZE + bx;
+          a2 = alB[iB];
+        }
 
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const sc = compareGrid(bA, bB, flipX, dx, dy) * ratioPen * 98;
-        if (sc > best) best = sc;
-      }
-    }
+        // Shape IoU (soft alpha min/max)
+        alphaInter += a1 < a2 ? a1 : a2;
+        alphaUnion += a1 > a2 ? a1 : a2;
 
-    if (fpA.core32 || fpB.core32) {
-      const cA = fpA.core32 || fpA.g32;
-      const cB = fpB.core32 || fpB.g32;
-      const cPen = calcRatioPenalty(cA.aspect, cB.aspect);
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const sc = compareGrid(cA.blur, cB.blur, flipX, dx, dy) * cPen * 96;
-          if (sc > best) best = sc;
+        // Perceptual color diff (Redmean) CHỈ trên pixel cả 2 đều có mặt (không phạt trùng với alpha!)
+        if (a1 > 0.12 && a2 > 0.12 && iB >= 0) {
+          const w = a1 < a2 ? a1 : a2;
+          const pA = iA * 4;
+          const pB = iB * 4;
+          const r1 = a[pA], g1 = a[pA + 1], b1 = a[pA + 2];
+          const r2 = b[pB], g2 = b[pB + 1], b2 = b[pB + 2];
+          const rMean = (r1 + r2) * 0.5;
+          const dr = r1 - r2;
+          const dg = g1 - g2;
+          const db = b1 - b2;
+          // Khoảng cách màu gần với mắt người (chuẩn hóa 0..1)
+          const dist = Math.sqrt(((2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db) / (9 * 65025));
+          colorDiffWeighted += dist * w;
+          colorWeightSum += w;
+
+          // Thống kê luminance vùng chung cho ZNCC
+          const l1 = lumA[iA] / a1;
+          const l2 = lumB[iB] / a2;
+          sumLA += l1 * w;
+          sumLB += l2 * w;
+          jointLumW += w;
+          jointCount++;
+        }
+
+        // Gradient Sobel (gx, gy) + magnitude
+        if (a1 > 0.05 || a2 > 0.05) {
+          const ax = gxA[iA], ay = gyA[iA];
+          const magA = Math.hypot(ax, ay);
+          let bxv = 0, byv = 0;
+          if (iB >= 0) {
+            const rawX = gxB[iB];
+            const rawY = gyB[iB];
+            let rx, ry;
+            if (rot === 0) { rx = rawX; ry = rawY; }
+            else if (rot === 1) { rx = rawY; ry = -rawX; }
+            else if (rot === 2) { rx = -rawX; ry = -rawY; }
+            else { rx = -rawY; ry = rawX; }
+            bxv = flipX ? -rx : rx;
+            byv = ry;
+          }
+          const magB = Math.hypot(bxv, byv);
+
+          dotGrad += ax * bxv + ay * byv;
+          normGradA += ax * ax + ay * ay;
+          normGradB += bxv * bxv + byv * byv;
+
+          dotMag += magA * magB;
+          normMagA += magA * magA;
+          normMagB += magB * magB;
         }
       }
     }
 
-    return Math.max(0, Math.min(100, Math.round(best)));
-  }
+    const shapeIoU = alphaUnion > 0 ? (alphaInter / alphaUnion) : 0;
+    const colorSim = colorWeightSum > 0 ? Math.max(0, 1 - (colorDiffWeighted / colorWeightSum) * 1.15) : 0;
 
-  // Chuyển nền đen đặc của layer flare/glow (Screen / Linear Dodge) thành trong suốt khi render cô lập
-  function unscreenBlackLayer(canvas) {
-    const w = canvas.width;
-    const h = canvas.height;
-    if (w < 4 || h < 4) return canvas;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const img = ctx.getImageData(0, 0, w, h);
-    const d = img.data;
+    // Cosine similarity cho gradient (tránh fake 100% ở vùng phẳng!)
+    const gradEnergyMin = Math.min(normGradA, normGradB);
+    const gradEnergyMax = Math.max(normGradA, normGradB);
+    const edgeSignedCos = (normGradA > 0.01 && normGradB > 0.01)
+      ? Math.max(0, dotGrad / Math.sqrt(normGradA * normGradB))
+      : 0;
+    const edgeMagCos = (normMagA > 0.01 && normMagB > 0.01)
+      ? Math.max(0, dotMag / Math.sqrt(normMagA * normMagB))
+      : 0;
+    const edgeSim = mode === 'structure'
+      ? (edgeSignedCos * 0.5 + edgeMagCos * 0.5)
+      : (edgeSignedCos * 0.72 + edgeMagCos * 0.28);
 
-    let borderTotal = 0;
-    let blackBorder = 0;
-    const checkPx = (x, y) => {
-      const i = (y * w + x) * 4;
-      borderTotal++;
-      if (d[i + 3] > 235 && d[i] < 24 && d[i + 1] < 24 && d[i + 2] < 24) {
-        blackBorder++;
+    // Pass 2: Luminance ZNCC (nhạy cấu trúc bên trong ngay cả khi đổi sáng/tương phản)
+    let lumZNCC = 0;
+    if (jointCount >= 16 && jointLumW > 4) {
+      const mA = sumLA / jointLumW;
+      const mB = sumLB / jointLumW;
+      let cov = 0, varA = 0, varB = 0;
+      for (let y = 0; y < SIG_SIZE; y++) {
+        const sy = y + dy;
+        if (sy < 0 || sy >= SIG_SIZE) continue;
+        const rowA = y * SIG_SIZE;
+        for (let x = 0; x < SIG_SIZE; x++) {
+          const iA = rowA + x;
+          const a1 = alA[iA];
+          if (a1 <= 0.12) continue;
+          const sx = x + dx;
+          if (sx < 0 || sx >= SIG_SIZE) continue;
+          const tx = flipX ? (SIG_SIZE - 1 - sx) : sx;
+          let bx, by;
+          if (rot === 0) { bx = tx; by = sy; }
+          else if (rot === 1) { bx = SIG_SIZE - 1 - sy; by = tx; }
+          else if (rot === 2) { bx = SIG_SIZE - 1 - tx; by = SIG_SIZE - 1 - sy; }
+          else { bx = sy; by = SIG_SIZE - 1 - tx; }
+          const iB = by * SIG_SIZE + bx;
+          const a2 = alB[iB];
+          if (a2 <= 0.12) continue;
+          const w = a1 < a2 ? a1 : a2;
+          const dA = (lumA[iA] / a1) - mA;
+          const dB = (lumB[iB] / a2) - mB;
+          cov += dA * dB * w;
+          varA += dA * dA * w;
+          varB += dB * dB * w;
+        }
+      }
+      if (varA > 0.0005 && varB > 0.0005) {
+        const corr = cov / Math.sqrt(varA * varB);
+        lumZNCC = Math.max(0, Math.min(1, mode === 'structure' ? Math.abs(corr) : corr));
+      }
+    }
+
+    // Color Histogram Intersection (64 bins)
+    let histSim = 0;
+    const hA = sigA.hist, hB = sigB.hist;
+    for (let i = 0; i < hA.length; i++) {
+      histSim += hA[i] < hB[i] ? hA[i] : hB[i];
+    }
+
+    // Phạt tỷ lệ khung hình mượt dần (tự đảo aspect nếu xoay 90°/270°)
+    const aspB = (rot === 1 || rot === 3) ? (1 / Math.max(0.01, sigB.aspect)) : sigB.aspect;
+    const ratioDiff = Math.max(sigA.aspect, aspB) / Math.max(0.01, Math.min(sigA.aspect, aspB));
+    let ratioPenalty = 1.0;
+    if (ratioDiff > 2.5) {
+      ratioPenalty = Math.max(0.42, 0.70 - (ratioDiff - 2.5) * 0.14);
+    } else if (ratioDiff > 1.55) {
+      ratioPenalty = 0.90 - (ratioDiff - 1.55) * 0.21;
+    } else if (ratioDiff > 1.2) {
+      ratioPenalty = 1.0 - (ratioDiff - 1.2) * 0.28;
+    }
+
+    // Xử lý mượt giữa ảnh đặc (JPG/BG kín) và ảnh trong suốt (PNG sprite/icon)
+    const opaqueFactor = Math.max(0, Math.min(1, (Math.min(sigA.opaqueFrac, sigB.opaqueFrac) - 0.80) / 0.18));
+    // Kiểm tra mức độ chi tiết (phân biệt 2 nút trơn vs nút trơn + nút có vẽ icon/chữ)
+    const isAFlat = sigA.edgeDensity < 0.08 && sigA.lumStd < 0.055;
+    const isBFlat = sigB.edgeDensity < 0.08 && sigB.lumStd < 0.055;
+    const bothFlat = isAFlat && isBFlat;
+    const oneFlat = (isAFlat !== isBFlat) && (gradEnergyMax > gradEnergyMin * 4.5);
+
+    let structSim;
+    let wShape, wColor, wStruct, wHist;
+    if (mode === 'structure') {
+      wShape = 0.30 * (1 - opaqueFactor);
+      wColor = 0.12;
+      wHist = 0.05;
+      wStruct = 1 - wShape - wColor - wHist;
+      structSim = bothFlat ? colorSim : (edgeSim * 0.55 + lumZNCC * 0.45);
+    } else {
+      wShape = 0.26 * (1 - opaqueFactor);
+      wColor = 0.30 + 0.10 * opaqueFactor;
+      wHist = 0.10 + 0.05 * opaqueFactor;
+      wStruct = 1 - wShape - wColor - wHist;
+      if (bothFlat) {
+        // Cả 2 đều phẳng (hình khối/nền trơn): không cộng ảo edgeSim=100%, chuyển trọng số sang Màu + Histogram + Hình dáng
+        structSim = colorSim * 0.7 + histSim * 0.3;
+      } else {
+        structSim = edgeSim * 0.52 + lumZNCC * 0.48;
+      }
+    }
+
+    // Trường hợp ảnh có độ tương phản/bề mặt rõ (nhưng không phải opaque hoàn toàn), tránh frame giống nhau kéo điểm quá cao
+    let baseSim = shapeIoU * wShape + colorSim * wColor + structSim * wStruct + histSim * wHist;
+
+    // Phạt mạnh nếu 1 bên có chi tiết/vẽ rõ còn bên kia trống trơn
+    if (oneFlat) {
+      baseSim *= 0.74;
+    }
+
+    // Phạt nhẹ khi dùng shift (dx/dy != 0) để luôn ưu tiên khớp chính giữa
+    const shiftMag = Math.hypot(dx, dy);
+    const shiftPenalty = shiftMag > 0 ? Math.max(0.96, 1 - shiftMag * 0.012) : 1.0;
+
+    const rawScore = baseSim * ratioPenalty * shiftPenalty * 100;
+    const score = Math.max(0, Math.min(100, Math.round(rawScore)));
+
+    return {
+      score,
+      breakdown: {
+        shape: Math.round(shapeIoU * 100),
+        color: Math.round(colorSim * 100),
+        edge: Math.round(edgeSim * 100),
+        zncc: Math.round(lumZNCC * 100),
+        hist: Math.round(histSim * 100),
+        ratio: Math.round(ratioPenalty * 100),
+        bothFlat,
+        oneFlat
       }
     };
-
-    const stepX = Math.max(1, Math.floor(w / 32));
-    const stepY = Math.max(1, Math.floor(h / 32));
-    for (let x = 0; x < w; x += stepX) {
-      checkPx(x, 0);
-      checkPx(x, h - 1);
-    }
-    for (let y = 0; y < h; y += stepY) {
-      checkPx(0, y);
-      checkPx(w - 1, y);
-    }
-
-    if (borderTotal === 0 || (blackBorder / borderTotal) < 0.70) return canvas;
-
-    const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
-    const oCtx = out.getContext('2d');
-    const outImg = oCtx.createImageData(w, h);
-    const od = outImg.data;
-
-    for (let i = 0; i < d.length; i += 4) {
-      const r = d[i], g = d[i + 1], b = d[i + 2], a = d[i + 3];
-      const m = r > g ? (r > b ? r : b) : (g > b ? g : b);
-      if (m === 0 || a === 0) {
-        od[i] = 0; od[i + 1] = 0; od[i + 2] = 0; od[i + 3] = 0;
-      } else {
-        od[i] = Math.round((r / m) * 255);
-        od[i + 1] = Math.round((g / m) * 255);
-        od[i + 2] = Math.round((b / m) * 255);
-        od[i + 3] = Math.round((a / 255) * m);
-      }
-    }
-    oCtx.putImageData(outImg, 0, 0);
-    return out;
   }
 
-  // Áp dụng Layer Mask / Vector Raster Mask của Photoshop lên canvas
-  function applyLayerMask(canvas, left, top, mask, canvasScale = 1) {
-    if (!canvas || !mask || mask.disabled) return canvas;
-    const defaultVal = typeof mask.defaultColor === 'number' ? mask.defaultColor : 0;
-
-    if (!mask.canvas || mask.canvas.width <= 0 || mask.canvas.height <= 0) {
-      if (defaultVal >= 254) return canvas;
-      if (defaultVal <= 1) return null;
-      const out = document.createElement('canvas');
-      out.width = canvas.width;
-      out.height = canvas.height;
-      const oCtx = out.getContext('2d');
-      oCtx.globalAlpha = defaultVal / 255;
-      oCtx.drawImage(canvas, 0, 0);
-      return out;
+  // ==================== XỬ LÝ PSD: MASK + CLIPPING BLEND + GROUP COMPOSITE ====================
+  // Áp dụng Layer Mask (hỗ trợ defaultColor 0/255, position độc lập, bỏ qua nếu mask.disabled)
+  function applyLayerMaskToCanvas(node) {
+    if (!node.canvas || node.canvas.width <= 0 || node.canvas.height <= 0) return null;
+    const mask = node.mask;
+    if (!mask || mask.disabled || !mask.canvas || mask.canvas.width <= 0 || mask.canvas.height <= 0) {
+      return node.canvas;
     }
 
-    const w = canvas.width;
-    const h = canvas.height;
+    const lw = node.canvas.width;
+    const lh = node.canvas.height;
+    const lLeft = node.left ?? 0;
+    const lTop = node.top ?? 0;
+    const mLeft = mask.left ?? lLeft;
+    const mTop = mask.top ?? lTop;
     const mw = mask.canvas.width;
     const mh = mask.canvas.height;
-    const dx = Math.round((mask.left ?? 0) - (left ?? 0));
-    const dy = Math.round((mask.top ?? 0) - (top ?? 0));
-    const invScale = canvasScale > 0 && canvasScale !== 1 ? (1 / canvasScale) : 1;
+    const defaultVal = (typeof mask.defaultColor === 'number') ? mask.defaultColor : 0;
 
     const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
+    out.width = lw;
+    out.height = lh;
     const oCtx = out.getContext('2d', { willReadFrequently: true });
-    oCtx.drawImage(canvas, 0, 0);
-    const outImg = oCtx.getImageData(0, 0, w, h);
-    const outData = outImg.data;
+    oCtx.drawImage(node.canvas, 0, 0);
 
+    const outImg = oCtx.getImageData(0, 0, lw, lh);
+    const outData = outImg.data;
     const mCtx = mask.canvas.getContext('2d', { willReadFrequently: true });
     const mData = mCtx.getImageData(0, 0, mw, mh).data;
 
-    let anyVisible = false;
-    for (let y = 0; y < h; y++) {
-      const my = (invScale === 1 ? y : Math.round(y * invScale)) - dy;
-      const inY = my >= 0 && my < mh;
-      const rowOff = y * w * 4;
-      const mRowOff = my * mw * 4;
-      for (let x = 0; x < w; x++) {
-        const pi = rowOff + x * 4 + 3;
-        if (outData[pi] === 0) continue;
-        let mAlpha = defaultVal;
-        if (inY) {
-          const mx = (invScale === 1 ? x : Math.round(x * invScale)) - dx;
-          if (mx >= 0 && mx < mw) {
-            const mi = mRowOff + mx * 4;
-            mAlpha = (0.299 * mData[mi] + 0.587 * mData[mi + 1] + 0.114 * mData[mi + 2]) * (mData[mi + 3] / 255);
-          }
+    const offX = Math.round(mLeft - lLeft);
+    const offY = Math.round(mTop - lTop);
+
+    for (let y = 0; y < lh; y++) {
+      const my = y - offY;
+      const outRow = y * lw * 4;
+      if (my < 0 || my >= mh) {
+        if (defaultVal === 0) {
+          for (let x = 0; x < lw; x++) outData[outRow + x * 4 + 3] = 0;
         }
-        const nextA = Math.round(outData[pi] * (mAlpha / 255));
-        outData[pi] = nextA;
-        if (nextA > 2) anyVisible = true;
+        continue;
+      }
+      const mRow = my * mw * 4;
+      for (let x = 0; x < lw; x++) {
+        const mx = x - offX;
+        let mVal = defaultVal;
+        if (mx >= 0 && mx < mw) {
+          const mp = mRow + mx * 4;
+          // ag-psd thường lưu mask dạng grayscale RGB (alpha 255), nhân alpha đề phòng
+          mVal = mData[mp] * (mData[mp + 3] / 255);
+        }
+        if (mVal < 254.5) {
+          const ap = outRow + x * 4 + 3;
+          outData[ap] = Math.round(outData[ap] * (mVal / 255));
+        }
       }
     }
 
-    if (!anyVisible) return null;
     oCtx.putImageData(outImg, 0, 0);
     return out;
   }
 
-  function getEffectiveLayerCanvas(node, maskedCache) {
-    if (!node || !node.canvas || node.canvas.width <= 0 || node.canvas.height <= 0) return null;
-    if (maskedCache && maskedCache.has(node)) return maskedCache.get(node);
+  // Áp dụng solidFill effect đơn giản nếu PSD layer có bật Color Overlay
+  function applySimpleEffects(canvas, node) {
+    if (!canvas || !node.effects || !node.effects.solidFill) return canvas;
+    const list = Array.isArray(node.effects.solidFill) ? node.effects.solidFill : [node.effects.solidFill];
+    const active = list.filter(ef => ef && ef.enabled !== false && ef.color && typeof ef.color.r === 'number');
+    if (!active.length) return canvas;
 
-    let eff = node.canvas;
-    if (node.mask && !node.mask.disabled) {
-      eff = applyLayerMask(eff, node.left ?? 0, node.top ?? 0, node.mask);
+    let cur = canvas;
+    for (const ef of active) {
+      const op = typeof ef.opacity === 'number' ? ef.opacity : 1;
+      if (op <= 0.01) continue;
+      const c = document.createElement('canvas');
+      c.width = cur.width;
+      c.height = cur.height;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(cur, 0, 0);
+      const bm = BLEND_MODE_MAP[ef.blendMode || 'normal'] || 'source-over';
+      const fillStr = `rgb(${Math.round(ef.color.r)}, ${Math.round(ef.color.g)}, ${Math.round(ef.color.b)})`;
+      if (bm === 'source-over') {
+        ctx.globalCompositeOperation = 'source-atop';
+        ctx.globalAlpha = op;
+        ctx.fillStyle = fillStr;
+        ctx.fillRect(0, 0, c.width, c.height);
+      } else {
+        const origAlphaImg = ctx.getImageData(0, 0, c.width, c.height).data;
+        ctx.globalCompositeOperation = bm;
+        ctx.globalAlpha = op;
+        ctx.fillStyle = fillStr;
+        ctx.fillRect(0, 0, c.width, c.height);
+        const blended = ctx.getImageData(0, 0, c.width, c.height);
+        for (let i = 3; i < blended.data.length; i += 4) blended.data[i] = origAlphaImg[i];
+        ctx.putImageData(blended, 0, 0);
+      }
+      cur = c;
     }
-    const bm = String(node.blendMode || '').toLowerCase();
-    if (eff && (bm === 'screen' || bm === 'linear dodge' || bm === 'add')) {
-      eff = unscreenBlackLayer(eff);
-    }
-    if (maskedCache) maskedCache.set(node, eff);
-    return eff;
+    return cur;
   }
 
-  // Render một cây con của Folder PSD thành canvas hoàn chỉnh (hỗ trợ đệ quy subfolder opacity, mask, clipping mask & blendMode)
-  function renderGroupComposite(children, forceIncludeHidden = false, groupMask = null, maskedCache = null) {
-    const drawUnits = []; // mỗi unit là { canvas, left, top, width, height, right, bottom, opacity, blendMode, clipping }
+  function getProcessedLayerCanvas(node) {
+    if (node.__cachedCanvas !== undefined) return node.__cachedCanvas;
+    if (!node.canvas || node.canvas.width <= 0 || node.canvas.height <= 0) {
+      node.__cachedCanvas = null;
+      return null;
+    }
+    let c = applyLayerMaskToCanvas(node);
+    c = applySimpleEffects(c, node);
+    node.__cachedCanvas = c;
+    return c;
+  }
 
-    const buildUnits = (nodes, inheritedOpacity) => {
-      for (let i = 0; i < nodes.length; i++) {
-        const n = nodes[i];
-        if (!forceIncludeHidden && n.hidden) continue;
+  // Vẽ 1 nhóm clipping (base + mảng clipped layers) lên canvas có giữ đúng Blend Mode & không nhân đôi Alpha
+  function renderClippingStack(base, clipLayers) {
+    const bw = Math.max(1, Math.round(base.right - base.left));
+    const bh = Math.max(1, Math.round(base.bottom - base.top));
+    const scale = Math.min(1, MAX_COMP_DIM / Math.max(bw, bh));
+    const cw = Math.max(1, Math.round(bw * scale));
+    const ch = Math.max(1, Math.round(bh * scale));
 
-        const curOpacity = inheritedOpacity * (typeof n.opacity === 'number' ? n.opacity : 1);
-        if (curOpacity <= 0.01) continue;
+    const clipCanvas = document.createElement('canvas');
+    clipCanvas.width = cw;
+    clipCanvas.height = ch;
+    const cCtx = clipCanvas.getContext('2d', { willReadFrequently: true });
+    cCtx.imageSmoothingEnabled = true;
+    cCtx.imageSmoothingQuality = 'high';
+    cCtx.drawImage(base.canvas, 0, 0, cw, ch);
 
-        if (n.children && Array.isArray(n.children)) {
-          let isClipBase = false;
-          for (let k = i + 1; k < nodes.length; k++) {
-            const nextNode = nodes[k];
-            if (!forceIncludeHidden && nextNode.hidden) continue;
-            const nextOp = inheritedOpacity * (typeof nextNode.opacity === 'number' ? nextNode.opacity : 1);
-            if (nextOp <= 0.01) continue;
-            isClipBase = !!nextNode.clipping;
-            break;
-          }
+    let cachedOrigAlpha = null;
 
-          const hasMask = !!(n.mask && !n.mask.disabled);
-          const hasBlend = !!(n.blendMode && n.blendMode !== 'pass through' && n.blendMode !== 'normal');
-          const needsIsolate = hasMask || !!n.clipping || hasBlend || curOpacity < 0.99 || isClipBase;
+    for (let k = 0; k < clipLayers.length; k++) {
+      const cl = clipLayers[k];
+      const bm = BLEND_MODE_MAP[cl.blendMode || 'normal'] || 'source-over';
+      const dx = (cl.left - base.left) * scale;
+      const dy = (cl.top - base.top) * scale;
+      const dw = Math.max(1, (cl.right - cl.left) * scale);
+      const dh = Math.max(1, (cl.bottom - cl.top) * scale);
 
-          if (needsIsolate) {
-            const sub = renderGroupComposite(n.children, forceIncludeHidden, n.mask, maskedCache);
-            if (sub) {
-              drawUnits.push({
-                canvas: sub.canvas,
-                left: sub.left,
-                top: sub.top,
-                width: sub.width,
-                height: sub.height,
-                right: sub.left + sub.width,
-                bottom: sub.top + sub.height,
-                opacity: curOpacity,
-                blendMode: (!n.blendMode || n.blendMode === 'pass through') ? 'normal' : n.blendMode,
-                clipping: !!n.clipping
-              });
-            }
-          } else {
-            buildUnits(n.children, curOpacity);
-          }
-        } else {
-          const effCanvas = getEffectiveLayerCanvas(n, maskedCache);
-          if (effCanvas && effCanvas.width > 0 && effCanvas.height > 0) {
-            const left = n.left ?? 0;
-            const top = n.top ?? 0;
+      if (bm === 'source-over') {
+        cCtx.save();
+        cCtx.globalAlpha = cl.opacity;
+        cCtx.globalCompositeOperation = 'source-atop';
+        cCtx.drawImage(cl.canvas, dx, dy, dw, dh);
+        cCtx.restore();
+      } else {
+        if (!cachedOrigAlpha) {
+          cachedOrigAlpha = cCtx.getImageData(0, 0, cw, ch).data.slice();
+        }
+        const tmp = document.createElement('canvas');
+        tmp.width = cw;
+        tmp.height = ch;
+        const tCtx = tmp.getContext('2d', { willReadFrequently: true });
+        tCtx.drawImage(clipCanvas, 0, 0);
+        tCtx.globalAlpha = cl.opacity;
+        tCtx.globalCompositeOperation = bm;
+        tCtx.drawImage(cl.canvas, dx, dy, dw, dh);
+        const blended = tCtx.getImageData(0, 0, cw, ch);
+        const bd = blended.data;
+        for (let i = 3; i < bd.length; i += 4) bd[i] = cachedOrigAlpha[i];
+        cCtx.putImageData(blended, 0, 0);
+      }
+    }
+
+    return { canvas: clipCanvas, left: base.left, top: base.top, right: base.left + bw, bottom: base.top + bh, opacity: base.opacity, blendMode: base.blendMode || 'normal' };
+  }
+
+  // Render 1 cây con của Folder PSD thành danh sách drawUnits (giữ đúng ẩn cả nhóm clipping khi base bị ẩn!)
+  function collectDrawUnits(nodes, inheritedOpacity) {
+    const drawUnits = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      // Nếu layer gốc (base) bị ẩn, trong Photoshop mọi layer clipping bám vào nó cũng ẩn theo!
+      if (n.hidden) {
+        if (!n.clipping) {
+          while (i + 1 < nodes.length && nodes[i + 1].clipping) i++;
+        }
+        continue;
+      }
+
+      const layerOp = (typeof n.opacity === 'number' ? n.opacity : 1) * (typeof n.fillOpacity === 'number' ? n.fillOpacity : 1);
+      const curOpacity = inheritedOpacity * layerOp;
+      if (curOpacity <= 0.01) {
+        if (!n.clipping) {
+          while (i + 1 < nodes.length && nodes[i + 1].clipping) i++;
+        }
+        continue;
+      }
+
+      if (n.children && Array.isArray(n.children)) {
+        const bm = n.blendMode || 'pass through';
+        const needsIsolation = bm !== 'pass through' || layerOp < 0.99 || !!n.clipping;
+        if (needsIsolation) {
+          const sub = renderGroupComposite(n.children);
+          if (sub) {
             drawUnits.push({
-              canvas: effCanvas,
-              left,
-              top,
-              width: effCanvas.width,
-              height: effCanvas.height,
-              right: left + effCanvas.width,
-              bottom: top + effCanvas.height,
+              canvas: sub.canvas,
+              left: sub.left,
+              top: sub.top,
+              right: sub.right,
+              bottom: sub.bottom,
               opacity: curOpacity,
-              blendMode: n.blendMode || 'normal',
+              blendMode: bm === 'pass through' ? 'normal' : bm,
               clipping: !!n.clipping
             });
+          } else if (!n.clipping) {
+            while (i + 1 < nodes.length && nodes[i + 1].clipping) i++;
           }
+        } else {
+          drawUnits.push(...collectDrawUnits(n.children, curOpacity));
+        }
+      } else {
+        const proc = getProcessedLayerCanvas(n);
+        if (proc) {
+          const left = n.left ?? 0;
+          const top = n.top ?? 0;
+          drawUnits.push({
+            canvas: proc,
+            left,
+            top,
+            right: n.right ?? (left + proc.width),
+            bottom: n.bottom ?? (top + proc.height),
+            opacity: curOpacity,
+            blendMode: n.blendMode || 'normal',
+            clipping: !!n.clipping
+          });
+        } else if (!n.clipping) {
+          while (i + 1 < nodes.length && nodes[i + 1].clipping) i++;
         }
       }
-    };
+    }
+    return drawUnits;
+  }
 
-    buildUnits(children, 1);
+  function renderDrawUnitsToCanvas(drawUnits) {
     if (!drawUnits.length) return null;
 
     let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
@@ -1124,103 +1265,95 @@
       if (u.bottom > maxB) maxB = u.bottom;
     }
 
-    const rawW = Math.round(maxR - minL);
-    const rawH = Math.round(maxB - minT);
-    if (rawW < 2 || rawH < 2 || rawW > 16000 || rawH > 16000) return null;
+    const gw = Math.round(maxR - minL);
+    const gh = Math.round(maxB - minT);
+    if (gw < 2 || gh < 2) return null;
 
-    const scale = (rawW > 4096 || rawH > 4096) ? (4096 / Math.max(rawW, rawH)) : 1;
-    const gw = Math.max(2, Math.round(rawW * scale));
-    const gh = Math.max(2, Math.round(rawH * scale));
+    // Thu nhỏ theo tỷ lệ nếu quá lớn thay vì bỏ qua (tránh mất Background / Map lớn)
+    const scale = Math.min(1, MAX_COMP_DIM / Math.max(gw, gh));
+    const cw = Math.max(2, Math.round(gw * scale));
+    const ch = Math.max(2, Math.round(gh * scale));
 
     const comp = document.createElement('canvas');
-    comp.width = gw;
-    comp.height = gh;
+    comp.width = cw;
+    comp.height = ch;
     const ctx = comp.getContext('2d');
-    if (scale !== 1) ctx.scale(scale, scale);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     for (let i = 0; i < drawUnits.length; i++) {
       const base = drawUnits[i];
-      if (base.clipping) continue;
+      if (base.clipping) continue; // safety: orphan clipped layer
 
       let j = i + 1;
-      while (j < drawUnits.length && drawUnits[j].clipping) j++;
+      const clips = [];
+      while (j < drawUnits.length && drawUnits[j].clipping) {
+        clips.push(drawUnits[j]);
+        j++;
+      }
 
-      if (j > i + 1) {
-        const bw = Math.max(1, base.canvas.width);
-        const bh = Math.max(1, base.canvas.height);
-        const bScaleX = bw / Math.max(1, base.width);
-        const bScaleY = bh / Math.max(1, base.height);
-        const clipCanvas = document.createElement('canvas');
-        clipCanvas.width = bw;
-        clipCanvas.height = bh;
-        const cCtx = clipCanvas.getContext('2d');
-        cCtx.drawImage(base.canvas, 0, 0);
-
-        let tmpCanvas = null;
-        let tCtx = null;
-
-        for (let k = i + 1; k < j; k++) {
-          const clipLayer = drawUnits[k];
-          const mappedMode = BLEND_MODE_MAP[clipLayer.blendMode] || 'source-over';
-          const cx = (clipLayer.left - base.left) * bScaleX;
-          const cy = (clipLayer.top - base.top) * bScaleY;
-          const cw = clipLayer.width * bScaleX;
-          const ch = clipLayer.height * bScaleY;
-          if (mappedMode === 'source-over') {
-            cCtx.save();
-            cCtx.globalAlpha = clipLayer.opacity;
-            cCtx.globalCompositeOperation = 'source-atop';
-            cCtx.drawImage(clipLayer.canvas, cx, cy, cw, ch);
-            cCtx.restore();
-          } else {
-            if (!tmpCanvas) {
-              tmpCanvas = document.createElement('canvas');
-              tmpCanvas.width = bw;
-              tmpCanvas.height = bh;
-              tCtx = tmpCanvas.getContext('2d');
-            }
-            tCtx.clearRect(0, 0, bw, bh);
-            tCtx.globalCompositeOperation = 'source-over';
-            tCtx.globalAlpha = 1;
-            tCtx.drawImage(clipCanvas, 0, 0);
-            tCtx.globalCompositeOperation = mappedMode;
-            tCtx.globalAlpha = clipLayer.opacity;
-            tCtx.drawImage(clipLayer.canvas, cx, cy, cw, ch);
-            tCtx.globalCompositeOperation = 'destination-in';
-            tCtx.globalAlpha = 1;
-            tCtx.drawImage(base.canvas, 0, 0);
-            cCtx.clearRect(0, 0, bw, bh);
-            cCtx.globalCompositeOperation = 'source-over';
-            cCtx.globalAlpha = 1;
-            cCtx.drawImage(tmpCanvas, 0, 0);
-          }
-        }
-
+      if (clips.length > 0) {
+        const stacked = renderClippingStack(base, clips);
         ctx.save();
-        ctx.globalAlpha = base.opacity;
-        ctx.globalCompositeOperation = BLEND_MODE_MAP[base.blendMode] || 'source-over';
-        ctx.drawImage(clipCanvas, base.left - minL, base.top - minT, base.width, base.height);
+        ctx.globalAlpha = stacked.opacity;
+        ctx.globalCompositeOperation = BLEND_MODE_MAP[stacked.blendMode] || 'source-over';
+        ctx.drawImage(stacked.canvas, (stacked.left - minL) * scale, (stacked.top - minT) * scale, (stacked.right - stacked.left) * scale, (stacked.bottom - stacked.top) * scale);
         ctx.restore();
         i = j - 1;
       } else {
         ctx.save();
         ctx.globalAlpha = base.opacity;
         ctx.globalCompositeOperation = BLEND_MODE_MAP[base.blendMode] || 'source-over';
-        ctx.drawImage(base.canvas, base.left - minL, base.top - minT, base.width, base.height);
+        ctx.drawImage(base.canvas, (base.left - minL) * scale, (base.top - minT) * scale, (base.right - base.left) * scale, (base.bottom - base.top) * scale);
         ctx.restore();
       }
     }
 
-    let finalCanvas = comp;
-    if (groupMask && !groupMask.disabled) {
-      finalCanvas = applyLayerMask(comp, minL, minT, groupMask, scale);
-      if (!finalCanvas) return null;
-    }
-
-    return { canvas: finalCanvas, left: minL, top: minT, width: rawW, height: rawH };
+    return { canvas: comp, left: minL, top: minT, right: maxR, bottom: maxB };
   }
 
-  // Trích xuất metadata Text & Font từ Type Layer của ag-psd
+  function renderGroupComposite(children) {
+    const units = collectDrawUnits(children, 1);
+    return renderDrawUnitsToCanvas(units);
+  }
+
+  // Nếu layer / folder tràn ra ngoài khung khổ PSD (0,0,psdW,psdH), cắt thêm 1 bản theo khung PSD
+  function maybeCropToPsdBounds(canvas, left, top, right, bottom, psdBounds) {
+    if (!psdBounds || !psdBounds.w || !psdBounds.h) return null;
+    const bleeds = (left < -6 || top < -6 || right > psdBounds.w + 6 || bottom > psdBounds.h + 6);
+    if (!bleeds) return null;
+
+    const ix0 = Math.max(0, left);
+    const iy0 = Math.max(0, top);
+    const ix1 = Math.min(psdBounds.w, right);
+    const iy1 = Math.min(psdBounds.h, bottom);
+    const iw = ix1 - ix0;
+    const ih = iy1 - iy0;
+    if (iw < 4 || ih < 4) return null;
+
+    const fullW = right - left;
+    const fullH = bottom - top;
+    if (fullW <= 0 || fullH <= 0) return null;
+
+    const sx = ((ix0 - left) / fullW) * canvas.width;
+    const sy = ((iy0 - top) / fullH) * canvas.height;
+    const sw = (iw / fullW) * canvas.width;
+    const sh = (ih / fullH) * canvas.height;
+    if (sw < 2 || sh < 2) return null;
+
+    const dw = Math.max(2, Math.round(Math.min(MAX_COMP_DIM, iw)));
+    const dh = Math.max(2, Math.round(dw * (ih / iw)));
+    const cropped = document.createElement('canvas');
+    cropped.width = dw;
+    cropped.height = dh;
+    const ctx = cropped.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, dw, dh);
+    return cropped;
+  }
+
+  // Trích xuất metadata Text & Font từ Type Layer của ag-psd (hỗ trợ cả scale từ transform matrix)
   function extractTextMeta(node) {
     const t = node.text;
     if (!t) return null;
@@ -1228,6 +1361,12 @@
     const fonts = [];
     const fontSet = new Set();
     const sizes = new Set();
+
+    let scaleY = 1;
+    if (Array.isArray(t.transform) && t.transform.length >= 4) {
+      const sy = Math.hypot(t.transform[2] || 0, t.transform[3] || 0);
+      if (sy > 0.05 && sy < 100) scaleY = sy;
+    }
 
     const addStyle = (st) => {
       if (!st) return;
@@ -1237,7 +1376,7 @@
         fonts.push(fname);
       }
       if (typeof st.fontSize === 'number' && st.fontSize > 0) {
-        sizes.add(Math.round(st.fontSize * 10) / 10);
+        sizes.add(Math.round(st.fontSize * scaleY * 10) / 10);
       }
     };
 
@@ -1256,11 +1395,11 @@
 
   function isTextSuspectName(layerName, fullPath) {
     const target = `${layerName || ''} ${fullPath || ''}`;
-    return /(^|[_\-\s/])(txt|text|title|label|lbl|caption|sub|desc|msg|font|num|number|score|lv|level|price|cost|timer|countdown|dmg|damage|hp|atk|def)([_\-\s/\d]|$)/i.test(target);
+    return /(^|[_\-\s/])(txt|text|title|label|lbl|caption|sub|desc|msg|font|num|number|score|lv|level|price|cost|timer|countdown|dmg|damage|hp|atk|def|chu|tieude|noidung|qty|amount|value|copy|heading|header|footer|slogan)([_\-\s/\d]|$)/i.test(target);
   }
 
   function createOcrDataUrl(canvas) {
-    const trim = getTrimmedBounds(canvas);
+    const trim = getTrimmedBounds(canvas, 14, false);
     if (!trim || trim.w < 6 || trim.h < 6) return null;
     const maxDim = 800;
     const scale = Math.min(maxDim / trim.w, maxDim / trim.h, 1);
@@ -1280,53 +1419,116 @@
     };
   }
 
-  // Duyệt cây PSD: Render từng Layer và từng Folder thành hình ảnh độc lập + thu thập Text/Pixel layer
-  async function collectPsdVisuals(node, pathArr, ancestorHidden, psdFileName, outList, progressState, maskedCache) {
+  function pushPsdVisualNode(outList, meta, sourceCanvas, left, top, right, bottom, psdBounds) {
+    const fp = extractVisualFingerprint(sourceCanvas);
+    if (fp) {
+      outList.push({
+        id: outList.length,
+        type: meta.type,
+        path: meta.path,
+        file: meta.file,
+        hidden: meta.hidden,
+        clippedToDoc: false,
+        matchedCount: 0,
+        fp
+      });
+    }
+    const cropped = maybeCropToPsdBounds(sourceCanvas, left, top, right, bottom, psdBounds);
+    if (cropped) {
+      const fpCrop = extractVisualFingerprint(cropped);
+      if (fpCrop) {
+        outList.push({
+          id: outList.length,
+          type: meta.type,
+          path: `${meta.path} [Khổ PSD]`,
+          file: meta.file,
+          hidden: meta.hidden,
+          clippedToDoc: true,
+          matchedCount: 0,
+          fp: fpCrop
+        });
+      }
+    }
+  }
+
+  // Duyệt cây PSD: Render Layer (có mask/effect), ClipGroup (base + clipped layers), Folder (có isolation & ẩn theo base), + Text/Pixel layer
+  async function collectPsdVisuals(node, pathArr, ancestorHidden, psdFileName, outList, progressState, psdBounds) {
     const label = (node.name || '').trim();
     const curPath = label ? [...pathArr, label] : pathArr;
     const isHidden = ancestorHidden || !!node.hidden;
 
     if (node.children && Array.isArray(node.children)) {
-      for (const child of node.children) {
-        await collectPsdVisuals(child, curPath, isHidden, psdFileName, outList, progressState, maskedCache);
+      const kids = node.children;
+      for (let i = 0; i < kids.length; i++) {
+        const child = kids[i];
+        await collectPsdVisuals(child, curPath, isHidden, psdFileName, outList, progressState, psdBounds);
+
+        // Nếu child là base của 1 nhóm clipping (có các layer clipping:true ngay sau nó), tạo thêm node ClipGroup độc lập!
+        if (!child.clipping && i + 1 < kids.length && kids[i + 1].clipping) {
+          const stackSlice = [child];
+          let j = i + 1;
+          while (j < kids.length && kids[j].clipping) {
+            stackSlice.push(kids[j]);
+            j++;
+          }
+          // Vẫn tạo ClipGroup nếu có clip layer hiển thị (nếu base ẩn thì đánh dấu hidden để tuân thủ filter ẩn/hiện)
+          const hasVisibleClip = stackSlice.slice(1).some(c => !c.hidden);
+          if (hasVisibleClip) {
+            const tempChild = child.hidden ? { ...child, hidden: false } : child;
+            const compStack = renderGroupComposite([tempChild, ...stackSlice.slice(1)]);
+            if (compStack) {
+              const stackName = (child.name || 'ClipBase').trim();
+              const stackPath = [...curPath, stackName].join(' / ') + ` (+${stackSlice.length - 1} clip)`;
+              pushPsdVisualNode(
+                outList,
+                { type: 'ClipGroup', path: stackPath, file: psdFileName, hidden: isHidden || !!child.hidden },
+                compStack.canvas,
+                compStack.left, compStack.top, compStack.right, compStack.bottom,
+                psdBounds
+              );
+            }
+          }
+        }
       }
 
       if (label) {
-        let compRes = renderGroupComposite(node.children, false, node.mask, maskedCache);
-        if (!compRes && isHidden) {
-          compRes = renderGroupComposite(node.children, true, node.mask, maskedCache);
-        }
+        const compRes = renderGroupComposite(node.children);
         if (compRes) {
-          const fp = extractVisualFingerprint(compRes.canvas);
-          if (fp) {
-            outList.push({
-              id: outList.length,
-              type: 'Folder',
-              path: curPath.join(' / '),
-              file: psdFileName,
-              hidden: isHidden,
-              matchedCount: 0,
-              fp
-            });
-          }
+          pushPsdVisualNode(
+            outList,
+            { type: 'Folder', path: curPath.join(' / '), file: psdFileName, hidden: isHidden },
+            compRes.canvas,
+            compRes.left, compRes.top, compRes.right, compRes.bottom,
+            psdBounds
+          );
         }
       }
     } else {
       const displayPath = curPath.length ? curPath.join(' / ') : '[Flattened PSD]';
-      const effCanvas = getEffectiveLayerCanvas(node, maskedCache);
-      const hasCanvas = !!(effCanvas && effCanvas.width > 0 && effCanvas.height > 0);
-      const fp = hasCanvas ? extractVisualFingerprint(effCanvas) : null;
+      const procCanvas = getProcessedLayerCanvas(node);
+      const hasCanvas = !!procCanvas;
+      let fpThumb = null;
+      let fpTrimW = procCanvas ? procCanvas.width : 0;
+      let fpTrimH = procCanvas ? procCanvas.height : 0;
 
-      if (fp) {
-        outList.push({
-          id: outList.length,
-          type: 'Layer',
-          path: displayPath,
-          file: psdFileName,
-          hidden: isHidden,
-          matchedCount: 0,
-          fp
-        });
+      if (hasCanvas) {
+        const left = node.left ?? 0;
+        const top = node.top ?? 0;
+        const right = node.right ?? (left + procCanvas.width);
+        const bottom = node.bottom ?? (top + procCanvas.height);
+        const beforeLen = outList.length;
+        pushPsdVisualNode(
+          outList,
+          { type: 'Layer', path: displayPath, file: psdFileName, hidden: isHidden },
+          procCanvas,
+          left, top, right, bottom,
+          psdBounds
+        );
+        if (outList.length > beforeLen) {
+          fpThumb = outList[beforeLen].fp.thumb;
+          fpTrimW = outList[beforeLen].fp.trimW;
+          fpTrimH = outList[beforeLen].fp.trimH;
+        }
       }
 
       // Phân loại phục vụ Tab "Kiểm tra Text & Font"
@@ -1338,16 +1540,16 @@
           path: displayPath,
           name: label || displayPath,
           hidden: isHidden,
-          thumb: fp ? fp.thumb : null,
-          trimW: fp ? fp.trimW : (effCanvas ? effCanvas.width : 0),
-          trimH: fp ? fp.trimH : (effCanvas ? effCanvas.height : 0),
+          thumb: fpThumb,
+          trimW: fpTrimW,
+          trimH: fpTrimH,
           text: textMeta.text,
           fonts: textMeta.fonts,
           sizes: textMeta.sizes,
           missingFontInfo: textMeta.missingFontInfo
         });
-      } else if (hasCanvas && fp) {
-        const ocrInfo = createOcrDataUrl(effCanvas);
+      } else if (hasCanvas && fpThumb) {
+        const ocrInfo = createOcrDataUrl(procCanvas);
         if (ocrInfo) {
           psdPixelLayers.push({
             id: psdPixelLayers.length,
@@ -1355,7 +1557,7 @@
             path: displayPath,
             name: label || displayPath,
             hidden: isHidden,
-            thumb: fp.thumb,
+            thumb: fpThumb,
             trimW: ocrInfo.trimW,
             trimH: ocrInfo.trimH,
             ocrSrc: ocrInfo.ocrSrc,
@@ -1367,13 +1569,14 @@
     }
 
     progressState.count++;
-    if (progressState.count % 25 === 0) {
+    if (progressState.count % 20 === 0) {
       await yieldFrame();
     }
   }
 
   function releasePsdCanvases(node) {
     if (node.canvas) node.canvas = null;
+    if (node.__cachedCanvas) node.__cachedCanvas = null;
     if (node.mask && node.mask.canvas) node.mask.canvas = null;
     if (node.children) node.children.forEach(releasePsdCanvases);
   }
@@ -1395,17 +1598,27 @@
     setStatus(true, `Đang đọc & render hình ảnh từ ${validFiles.length} file PSD...`, 10);
     await yieldFrame();
 
-    let failedFiles = [];
+    const failedFiles = [];
     for (let i = 0; i < validFiles.length; i++) {
       const file = validFiles[i];
+      // Nếu append cùng tên file, thay thế dữ liệu cũ của file đó để tránh trùng lặp layer
+      if (append && loadedPsdNames.includes(file.name)) {
+        psdVisualNodes = psdVisualNodes.filter(n => n.file !== file.name);
+        psdTextLayers = psdTextLayers.filter(n => n.file !== file.name);
+        psdPixelLayers = psdPixelLayers.filter(n => n.file !== file.name);
+        loadedPsdNames = loadedPsdNames.filter(n => n !== file.name);
+      }
+
       setStatus(true, `Đang render PSD (${i + 1}/${validFiles.length}): ${file.name}`, Math.round(((i + 0.3) / validFiles.length) * 100));
       await yieldFrame();
       try {
         const buf = await file.arrayBuffer();
         const psd = agPsd.readPsd(buf);
+        const psdBounds = { w: psd.width || 0, h: psd.height || 0 };
         const progressState = { count: 0 };
-        const maskedCache = new WeakMap();
-        await collectPsdVisuals(psd, [], false, file.name, psdVisualNodes, progressState, maskedCache);
+        await collectPsdVisuals(psd, [], false, file.name, psdVisualNodes, progressState, psdBounds);
+
+        // Nếu PSD không có layer (hoặc toàn bộ folder rỗng) nhưng có ảnh tổng hợp psd.canvas
         if (psd.canvas && (!psd.children || psd.children.length === 0)) {
           const fp = extractVisualFingerprint(psd.canvas);
           if (fp) {
@@ -1415,16 +1628,21 @@
               path: '[Ảnh tổng hợp PSD]',
               file: file.name,
               hidden: false,
+              clippedToDoc: false,
               matchedCount: 0,
               fp
             });
           }
         }
         releasePsdCanvases(psd);
-        if (!loadedPsdNames.includes(file.name)) loadedPsdNames.push(file.name);
+        // Re-index ids cleanly
+        psdVisualNodes.forEach((n, idx) => { n.id = idx; });
+        psdTextLayers.forEach((n, idx) => { n.id = idx; });
+        psdPixelLayers.forEach((n, idx) => { n.id = idx; });
+        loadedPsdNames.push(file.name);
       } catch (err) {
         console.error('Lỗi đọc PSD:', file.name, err);
-        failedFiles.push(file.name);
+        failedFiles.push(`${file.name} (${err?.message || 'lỗi không rõ'})`);
       }
     }
 
@@ -1443,10 +1661,11 @@
 
     if (loadedPsdNames.length > 0) {
       drop.classList.add('border-emerald-500');
-      document.getElementById('psdTitle').innerText = `✅ Đã quét ${psdVisualNodes.length} khối hình từ ${loadedPsdNames.length} PSD`;
+      const clipGroups = psdVisualNodes.filter(n => n.type === 'ClipGroup').length;
+      document.getElementById('psdTitle').innerText = `✅ Đã quét ${psdVisualNodes.length} khối hình từ ${loadedPsdNames.length} PSD${clipGroups ? ` (${clipGroups} ClipGroup)` : ''}`;
       document.getElementById('psdSub').innerText = failedFiles.length
-        ? `⚠️ Lỗi đọc ${failedFiles.length} file: ${failedFiles.join(', ')}`
-        : 'Sẵn sàng đối chiếu hình ảnh với Asset trong Folder / ZIP';
+        ? `⚠️ Lỗi đọc ${failedFiles.length} file: ${failedFiles.join('; ')}`
+        : 'Sẵn sàng đối chiếu hình ảnh (đã áp dụng Layer Mask, Clipping Blend & Khổ PSD)';
       tags.classList.remove('hidden');
       tags.innerHTML = loadedPsdNames.map(n => `<span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300">${escHtml(n)}</span>`).join('');
       addBtn.classList.remove('hidden');
@@ -1454,7 +1673,9 @@
     } else {
       drop.classList.remove('border-emerald-500');
       document.getElementById('psdTitle').innerText = '1. Kéo thả hoặc chọn file .PSD / .PSB';
-      document.getElementById('psdSub').innerText = 'Tự động render từng Layer & Folder (kể cả folder/layer đang ẩn, hỗ trợ mask, clipping & blend mode)';
+      document.getElementById('psdSub').innerText = failedFiles.length
+        ? `⚠️ Lỗi đọc: ${failedFiles.join('; ')}`
+        : 'Hỗ trợ Layer Mask, Clipping Group, Blend Mode, Folder ẩn & cắt theo khổ Canvas PSD';
       tags.classList.add('hidden');
       tags.innerHTML = '';
       addBtn.classList.add('hidden');
@@ -1598,6 +1819,7 @@
     runVisualScan();
   }
 
+  // Chọn Folder trực tiếp
   document.getElementById('folderInput').addEventListener('change', async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -1610,6 +1832,7 @@
     await processAssetEntries(entries, `Folder "${rootName}"`);
   });
 
+  // Chọn nhiều ảnh lẻ
   document.getElementById('filesInput').addEventListener('change', async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -1618,6 +1841,7 @@
     await processAssetEntries(entries, `${files.length} ảnh lẻ`);
   });
 
+  // Chọn file ZIP
   async function loadZipFile(file) {
     if (!file) return;
     document.getElementById('assetTitle').innerText = `⏳ Đang giải nén ${file.name}...`;
@@ -1702,6 +1926,7 @@
     const dt = e.dataTransfer;
     if (!dt) return;
 
+    // Thu thập synchronous webkitGetAsEntry trước khi await
     const items = Array.from(dt.items || []);
     const entries = items.map(it => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
 
@@ -1731,14 +1956,137 @@
     }
   });
 
-  // ==================== 4. SO KHỚP HÌNH ẢNH (VISUAL SCAN) ====================
+  // ==================== 4. SO KHỚP HÌNH ẢNH V2 (2-STAGE + SHIFT + CORE TRIM) ====================
+  function getThresholds() {
+    const threshold = parseInt(document.getElementById('thresholdSelect').value, 10) || 80;
+    const warnThreshold = Math.max(52, threshold - 12);
+    return { threshold, warnThreshold };
+  }
+
+  function resolveRowStatus(row, threshold, warnThreshold) {
+    if (row.manualStatus === 'OK' || row.manualStatus === 'ERR') return row.manualStatus;
+    if (row.bestScore >= threshold) return 'OK';
+    if (row.bestScore >= warnThreshold) return 'WARN';
+    return 'ERR';
+  }
+
+  function recountMatchedNodes() {
+    psdVisualNodes.forEach(n => { n.matchedCount = 0; });
+    for (const r of scanResults) {
+      const cand = r.candidates[r.selectedCandidateIdx];
+      if (r.status !== 'ERR' && cand && cand.node) {
+        cand.node.matchedCount++;
+      }
+    }
+  }
+
+  function applyThresholdChange() {
+    if (!scanResults.length) return;
+    const { threshold, warnThreshold } = getThresholds();
+    for (const r of scanResults) {
+      r.status = resolveRowStatus(r, threshold, warnThreshold);
+    }
+    recountMatchedNodes();
+    recalcStatsFromResults();
+    renderTable();
+    renderPsdGallery();
+  }
+
+  function toggleManualStatus(resultIndex, targetStatus) {
+    const row = scanResults[resultIndex];
+    if (!row) return;
+    if (row.manualStatus === targetStatus) {
+      row.manualStatus = null;
+      manualStatusMap.delete(row.asset.path);
+    } else {
+      row.manualStatus = targetStatus;
+      manualStatusMap.set(row.asset.path, targetStatus);
+    }
+    const { threshold, warnThreshold } = getThresholds();
+    row.status = resolveRowStatus(row, threshold, warnThreshold);
+    recountMatchedNodes();
+    recalcStatsFromResults();
+    renderTable();
+    renderPsdGallery();
+  }
+
+  // Stage 1: Lọc nhanh trên toàn bộ PSD nodes
+  function scoreCandidateStage1(assetFp, nodeFp, opts) {
+    const { allowFlip, allowRotate, smartCore, mode } = opts;
+    const rots = allowRotate ? [0, 1, 2, 3] : [0];
+    let best = null;
+
+    const tryPair = (sigA, sigB, variant) => {
+      for (const rot of rots) {
+        const res = compareSignatures(sigA, sigB, { flipX: false, rot, mode });
+        if (!best || res.score > best.score) {
+          best = { score: res.score, breakdown: res.breakdown, flipped: false, rot, dx: 0, dy: 0, variant };
+        }
+        if (allowFlip && res.score < 98) {
+          const fres = compareSignatures(sigA, sigB, { flipX: true, rot, mode });
+          if (fres.score > best.score) {
+            best = { score: fres.score, breakdown: fres.breakdown, flipped: true, rot, dx: 0, dy: 0, variant };
+          }
+        }
+      }
+    };
+
+    tryPair(assetFp, nodeFp, 'Full');
+    if (smartCore && best.score < 95 && (assetFp.core || nodeFp.core)) {
+      const aCore = assetFp.core || assetFp;
+      const bCore = nodeFp.core || nodeFp;
+      if (aCore !== assetFp || bCore !== nodeFp) {
+        tryPair(aCore, bCore, 'Core');
+      }
+    }
+    return best;
+  }
+
+  // Stage 2: Tinh chỉnh bằng dịch chuyển viền nhỏ (dx, dy trong [-2..2]) cho Top ứng viên
+  function refineCandidateStage2(assetFp, nodeFp, stage1, opts) {
+    if (!stage1 || stage1.score >= 97 || !opts.smartCore) return stage1;
+    const sigA = (stage1.variant === 'Core' && assetFp.core) ? assetFp.core : assetFp;
+    const sigB = (stage1.variant === 'Core' && nodeFp.core) ? nodeFp.core : nodeFp;
+
+    let best = stage1;
+    const offsets = [
+      [-1, 0], [1, 0], [0, -1], [0, 1],
+      [-1, -1], [1, -1], [-1, 1], [1, 1],
+      [-2, 0], [2, 0], [0, -2], [0, 2]
+    ];
+    for (let k = 0; k < offsets.length; k++) {
+      const [dx, dy] = offsets[k];
+      const res = compareSignatures(sigA, sigB, {
+        flipX: stage1.flipped,
+        rot: stage1.rot,
+        dx,
+        dy,
+        mode: opts.mode
+      });
+      if (res.score > best.score) {
+        best = {
+          score: res.score,
+          breakdown: res.breakdown,
+          flipped: stage1.flipped,
+          rot: stage1.rot,
+          dx,
+          dy,
+          variant: stage1.variant
+        };
+      }
+    }
+    return best;
+  }
+
   async function runVisualScan() {
     psdVisualNodes.forEach(n => { n.matchedCount = 0; });
 
     if (!assetVisualItems.length) {
       scanResults = [];
-      document.getElementById('demoSkippedCount').innerText = '';
-      updateSummaryStats(0, 0, 0, 0);
+      const skipEl = document.getElementById('demoSkippedCount');
+      skipEl.innerText = '';
+      skipEl.title = '';
+      updateSummaryStats(0, 0, 0, 0, 0);
       renderTable();
       renderPsdGallery();
       return;
@@ -1746,113 +2094,110 @@
 
     const skipDemo = document.getElementById('skipDemoChk').checked;
     const includeHidden = document.getElementById('includeHiddenChk').checked;
+    const smartCore = document.getElementById('smartCoreChk').checked;
     const allowFlip = document.getElementById('allowFlipChk').checked;
-    const threshold = parseInt(document.getElementById('thresholdSelect').value, 10) || 82;
-    const warnThreshold = Math.max(55, threshold - 12);
+    const allowRotate = document.getElementById('allowRotateChk').checked;
+    const mode = document.getElementById('matchModeSelect').value || 'standard';
+    const { threshold, warnThreshold } = getThresholds();
+    const matchOpts = { allowFlip, allowRotate, smartCore, mode };
 
     const candidatePsds = includeHidden
       ? psdVisualNodes
       : psdVisualNodes.filter(n => !n.hidden);
 
-    let skippedDemo = 0;
+    const skippedNames = [];
     const targetAssets = [];
     for (const item of assetVisualItems) {
       if (skipDemo && /^z/i.test(item.name)) {
-        skippedDemo++;
+        skippedNames.push(item.name);
       } else {
         targetAssets.push(item);
       }
     }
-    document.getElementById('demoSkippedCount').innerText = skippedDemo > 0 ? `(đã bỏ qua ${skippedDemo})` : '';
+    const skipEl = document.getElementById('demoSkippedCount');
+    skipEl.innerText = skippedNames.length > 0 ? `(đã bỏ qua ${skippedNames.length})` : '';
+    skipEl.title = skippedNames.length > 0
+      ? `Các file đã bỏ qua:\n${skippedNames.slice(0, 40).join('\n')}${skippedNames.length > 40 ? `\n... và ${skippedNames.length - 40} file khác` : ''}`
+      : '';
 
     if (!candidatePsds.length) {
-      scanResults = targetAssets.map(asset => ({
-        asset,
-        candidates: [],
-        selectedCandidateIdx: 0,
-        bestScore: 0,
-        status: 'ERR',
-        note: qaNotesMap.get(asset.path) || ''
-      }));
-      updateSummaryStats(targetAssets.length, 0, 0, targetAssets.length);
+      scanResults = targetAssets.map(asset => {
+        const manualStatus = manualStatusMap.get(asset.path) || null;
+        const row = {
+          asset,
+          candidates: [],
+          selectedCandidateIdx: 0,
+          bestScore: 0,
+          manualStatus,
+          status: 'ERR',
+          note: qaNotesMap.get(asset.path) || ''
+        };
+        row.status = resolveRowStatus(row, threshold, warnThreshold);
+        return row;
+      });
+      recalcStatsFromResults();
       renderTable();
       renderPsdGallery();
       return;
     }
 
-    setStatus(true, `Đang so khớp hình ảnh (${targetAssets.length} asset × ${candidatePsds.length} khối PSD)...`, 0);
+    setStatus(true, `Đang so khớp hình ảnh v2 (${targetAssets.length} asset × ${candidatePsds.length} khối PSD)...`, 0);
     const results = [];
-
-    const compareCandidates = (a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.node.hidden !== b.node.hidden) return a.node.hidden ? 1 : -1;
-      if (a.node.type !== b.node.type) return a.node.type === 'Layer' ? -1 : 1;
-      return 0;
-    };
+    const STAGE2_TOP_K = 10;
+    const KEEP_TOP_K = 5;
 
     for (let i = 0; i < targetAssets.length; i++) {
       const asset = targetAssets[i];
-      const shortlist = [];
-      const SHORTLIST_MAX = 18;
+      const topStage1 = [];
 
-      // Pha 1: Lọc nhanh trên toàn bộ PSD (bao gồm 16x16, 32x32, lõi glow và 9-slice)
       for (let j = 0; j < candidatePsds.length; j++) {
         const node = candidatePsds[j];
-        let score = compareVisualCoarse(asset.fp, node.fp, false);
-        let flipped = false;
-
-        if (allowFlip && score < 98) {
-          const flipScore = compareVisualCoarse(asset.fp, node.fp, true);
-          if (flipScore > score) {
-            score = flipScore;
-            flipped = true;
-          }
-        }
-
-        const cand = { node, score, flipped };
-        if (shortlist.length < SHORTLIST_MAX || compareCandidates(cand, shortlist[shortlist.length - 1]) < 0) {
-          shortlist.push(cand);
-          shortlist.sort(compareCandidates);
-          if (shortlist.length > SHORTLIST_MAX) shortlist.length = SHORTLIST_MAX;
+        const s1 = scoreCandidateStage1(asset.fp, node.fp, matchOpts);
+        if (topStage1.length < STAGE2_TOP_K || s1.score > topStage1[topStage1.length - 1].score) {
+          topStage1.push({ node, ...s1 });
+          topStage1.sort((a, b) => b.score - a.score);
+          if (topStage1.length > STAGE2_TOP_K) topStage1.length = STAGE2_TOP_K;
         }
       }
 
-      // Pha 2: Tinh chỉnh căn lệch ±2px trên top ứng viên
-      for (let k = 0; k < shortlist.length; k++) {
-        const c = shortlist[k];
-        if (c.score < 98) {
-          c.score = compareVisualFine(asset.fp, c.node.fp, c.flipped, c.score);
-        }
-      }
-      shortlist.sort(compareCandidates);
-      const top = shortlist.slice(0, 3);
+      // Stage 2: Tinh chỉnh shift-tolerance trên Top 10 ứng viên
+      const refined = topStage1.map(c => {
+        const r = refineCandidateStage2(asset.fp, c.node.fp, c, matchOpts);
+        return { node: c.node, ...r };
+      });
+      refined.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        // Ưu tiên ClipGroup/Layer hơn Folder khi bằng điểm, và ưu tiên visible hơn hidden
+        const rank = (t) => t === 'ClipGroup' ? 3 : (t === 'Layer' ? 2 : 1);
+        const hDiff = (a.node.hidden ? 1 : 0) - (b.node.hidden ? 1 : 0);
+        if (hDiff !== 0) return hDiff;
+        return rank(b.node.type) - rank(a.node.type);
+      });
+      const top = refined.slice(0, KEEP_TOP_K);
 
       const bestScore = top.length ? top[0].score : 0;
-      let status = 'ERR';
-      if (bestScore >= threshold) status = 'OK';
-      else if (bestScore >= warnThreshold) status = 'WARN';
-
-      if (status !== 'ERR' && top[0]) {
-        top[0].node.matchedCount++;
-      }
-
-      results.push({
+      const manualStatus = manualStatusMap.get(asset.path) || null;
+      const row = {
         asset,
         candidates: top,
         selectedCandidateIdx: 0,
         bestScore,
-        status,
+        manualStatus,
+        status: 'ERR',
         note: qaNotesMap.get(asset.path) || ''
-      });
+      };
+      row.status = resolveRowStatus(row, threshold, warnThreshold);
+      results.push(row);
 
-      if ((i + 1) % 10 === 0 || i === targetAssets.length - 1) {
+      if ((i + 1) % 6 === 0 || i === targetAssets.length - 1) {
         const pct = Math.round(((i + 1) / targetAssets.length) * 100);
-        setStatus(true, `Đang đối chiếu hình ảnh (${i + 1}/${targetAssets.length})...`, pct);
+        setStatus(true, `Đang đối chiếu hình ảnh v2 (${i + 1}/${targetAssets.length})...`, pct);
         await yieldFrame();
       }
     }
 
     scanResults = results;
+    recountMatchedNodes();
     setStatus(false);
     recalcStatsFromResults();
     renderTable();
@@ -1860,20 +2205,32 @@
   }
 
   function recalcStatsFromResults() {
-    let ok = 0, warn = 0, err = 0;
+    let ok = 0, warn = 0, err = 0, dup = 0;
     for (const r of scanResults) {
       if (r.status === 'OK') ok++;
       else if (r.status === 'WARN') warn++;
       else err++;
+
+      const cand = r.candidates[r.selectedCandidateIdx];
+      if (r.status !== 'ERR' && cand && cand.node && cand.node.matchedCount > 1) dup++;
     }
-    updateSummaryStats(scanResults.length, ok, warn, err);
+    updateSummaryStats(scanResults.length, ok, warn, err, dup);
   }
 
-  function updateSummaryStats(total, ok, warn, err) {
+  function updateSummaryStats(total, ok, warn, err, dup = 0) {
     document.getElementById('statTotal').innerText = total;
     document.getElementById('statOk').innerText = ok;
     document.getElementById('statWarn').innerText = warn;
     document.getElementById('statErr').innerText = err;
+
+    const dupEl = document.getElementById('statDupWrap');
+    if (dup > 0) {
+      dupEl.classList.remove('hidden');
+      dupEl.innerText = `⚠️ Nghi trùng layer: ${dup}`;
+      dupEl.title = 'Có nhiều asset đang khớp cùng 1 layer/folder trong PSD — nên kiểm tra lại bằng bộ lọc "Chỉ hiện Nghi trùng Layer"';
+    } else {
+      dupEl.classList.add('hidden');
+    }
 
     const hasResults = total > 0 && psdVisualNodes.length > 0;
     updateExportButtonsState();
@@ -1910,26 +2267,20 @@
     const row = scanResults[resultIndex];
     if (!row || !row.candidates[candidateIndex]) return;
 
-    const oldCand = row.candidates[row.selectedCandidateIdx];
-    if (row.status !== 'ERR' && oldCand && oldCand.node.matchedCount > 0) {
-      oldCand.node.matchedCount--;
-    }
-
     row.selectedCandidateIdx = candidateIndex;
     const picked = row.candidates[candidateIndex];
     row.bestScore = picked.score;
 
-    const threshold = parseInt(document.getElementById('thresholdSelect').value, 10) || 82;
-    const warnThreshold = Math.max(55, threshold - 12);
-    row.status = picked.score >= threshold ? 'OK' : (picked.score >= warnThreshold ? 'WARN' : 'ERR');
+    const { threshold, warnThreshold } = getThresholds();
+    row.status = resolveRowStatus(row, threshold, warnThreshold);
 
-    if (row.status !== 'ERR') {
-      picked.node.matchedCount++;
-    }
-
+    recountMatchedNodes();
     recalcStatsFromResults();
     renderTable();
     renderPsdGallery();
+    if (currentModalResultIdx === resultIndex && !document.getElementById('compareModal').classList.contains('hidden')) {
+      renderCompareModalContent();
+    }
   }
 
   function updateQaNote(resultIndex, value) {
@@ -1937,6 +2288,21 @@
     if (!row) return;
     row.note = value;
     qaNotesMap.set(row.asset.path, value);
+  }
+
+  function formatTransformTags(cand) {
+    const tags = [];
+    if (cand.node.type === 'ClipGroup') tags.push('<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800">ClipGroup</span>');
+    else if (cand.node.type === 'Folder') tags.push('<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-950 text-sky-300 border border-sky-800">Folder</span>');
+    else tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">${escHtml(cand.node.type)}</span>`);
+
+    if (cand.node.hidden) tags.push('<span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-950 text-amber-300 border border-amber-800">Đang ẩn</span>');
+    if (cand.node.clippedToDoc) tags.push('<span class="px-1.5 py-0.5 rounded text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-800">Khổ PSD</span>');
+    if (cand.variant === 'Core') tags.push('<span class="px-1.5 py-0.5 rounded text-[10px] bg-teal-950 text-teal-300 border border-teal-800" title="Đã loại trừ vùng bóng mờ / glow khi so khớp">Core</span>');
+    if (cand.flipped) tags.push('<span class="px-1.5 py-0.5 rounded text-[10px] bg-violet-950 text-violet-300 border border-violet-800">Flip X</span>');
+    if (cand.rot) tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] bg-violet-950 text-violet-300 border border-violet-800">Xoay ${cand.rot * 90}°</span>`);
+    if (cand.dx || cand.dy) tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-700" title="Đã bù lệch vị trí">Lệch ${cand.dx},${cand.dy}</span>`);
+    return tags.join('');
   }
 
   function renderTable() {
@@ -1959,6 +2325,10 @@
       if (filter === 'ERR' && row.status !== 'ERR') return false;
       if (filter === 'WARN' && row.status !== 'WARN') return false;
       if (filter === 'OK' && row.status !== 'OK') return false;
+      if (filter === 'DUP') {
+        const picked = row.candidates[row.selectedCandidateIdx];
+        if (!(row.status !== 'ERR' && picked && picked.node && picked.node.matchedCount > 1)) return false;
+      }
       if (query) {
         const picked = row.candidates[row.selectedCandidateIdx];
         const psdText = picked ? `${picked.node.file} ${picked.node.path}`.toLowerCase() : '';
@@ -1981,32 +2351,43 @@
     const html = indexed.map(({ row, idx }, displayNo) => {
       const cand = row.candidates[row.selectedCandidateIdx];
       const score = cand ? cand.score : 0;
+      const bd = cand?.breakdown;
+      const scoreTitle = bd
+        ? `Hình dáng (IoU): ${bd.shape}% | Màu sắc: ${bd.color}% | Nét (Sobel): ${bd.edge}% | Cấu trúc (ZNCC): ${bd.zncc}% | Histogram: ${bd.hist}% | Tỷ lệ: ${bd.ratio}%`
+        : '';
 
+      const isDup = row.status !== 'ERR' && cand && cand.node && cand.node.matchedCount > 1;
       const statusBadge = row.status === 'OK'
-        ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">✅ Có trong PSD</span>`
+        ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">✅ Có trong PSD${row.manualStatus ? ' (QA)' : ''}</span>`
         : row.status === 'WARN'
           ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-950 text-amber-300 border border-amber-800">⚠️ Gần giống</span>`
-          : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-950 text-rose-300 border border-rose-800">❌ Thiếu trong PSD</span>`;
+          : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-950 text-rose-300 border border-rose-800">❌ Thiếu trong PSD${row.manualStatus ? ' (QA)' : ''}</span>`;
 
       const barColor = row.status === 'OK' ? 'bg-emerald-500' : (row.status === 'WARN' ? 'bg-amber-500' : 'bg-rose-500');
 
+      const manualBtns = `
+        <div class="flex flex-wrap items-center gap-1 mt-1.5">
+          <button onclick="toggleManualStatus(${idx}, 'OK')" class="px-1.5 py-0.5 rounded text-[10px] border transition ${row.manualStatus === 'OK' ? 'bg-emerald-700 text-white border-emerald-500' : 'bg-slate-800/80 hover:bg-emerald-950 text-slate-400 hover:text-emerald-300 border-slate-700'}" title="Đánh dấu thủ công: Đã có trong PSD">✓ OK</button>
+          <button onclick="toggleManualStatus(${idx}, 'ERR')" class="px-1.5 py-0.5 rounded text-[10px] border transition ${row.manualStatus === 'ERR' ? 'bg-rose-700 text-white border-rose-500' : 'bg-slate-800/80 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border-slate-700'}" title="Đánh dấu thủ công: Thiếu trong PSD">✕ Thiếu</button>
+        </div>
+      `;
+
       const psdCell = cand ? `
         <div class="flex items-start gap-3">
-          <button onclick="openCompareModal(${idx})" class="w-14 h-14 shrink-0 checker-bg rounded-lg border border-slate-700 hover:border-sky-400 flex items-center justify-center p-1 overflow-hidden transition" title="Bấm để phóng to so sánh">
+          <button onclick="openCompareModal(${idx})" class="w-14 h-14 shrink-0 checker-bg rounded-lg border border-slate-700 hover:border-sky-400 flex items-center justify-center p-1 overflow-hidden transition" title="Bấm để phóng to & chồng lớp so sánh">
             <img src="${cand.node.fp.thumb}" class="max-w-full max-h-full object-contain">
           </button>
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-1">
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${cand.node.type === 'Folder' ? 'bg-sky-950 text-sky-300 border border-sky-800' : 'bg-slate-800 text-slate-300 border border-slate-700'}">${escHtml(cand.node.type)}</span>
-              ${cand.node.hidden ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-950 text-amber-300 border border-amber-800">Đang ẩn</span>' : ''}
-              ${cand.flipped ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-violet-950 text-violet-300 border border-violet-800">Flip X</span>' : ''}
+              ${formatTransformTags(cand)}
+              ${isDup ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-800" title="Có ${cand.node.matchedCount} asset cùng khớp vào khối PSD này">Trùng ×${cand.node.matchedCount}</span>` : ''}
               <span class="text-[11px] text-slate-400 truncate">${escHtml(cand.node.file)}</span>
             </div>
             <div class="text-slate-200 font-medium break-all leading-snug">${escHtml(cand.node.path)}</div>
             ${row.candidates.length > 1 ? `
               <div class="flex flex-wrap items-center gap-1 pt-0.5">
-                <span class="text-[10px] text-slate-500">Ứng viên khác:</span>
-                ${row.candidates.map((c, cIdx) => cIdx === row.selectedCandidateIdx ? '' : `
+                <span class="text-[10px] text-slate-500">Ứng viên:</span>
+                ${row.candidates.slice(0, 4).map((c, cIdx) => cIdx === row.selectedCandidateIdx ? '' : `
                   <button onclick="selectCandidate(${idx}, ${cIdx})" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300 transition" title="${escHtml(c.node.file + ' → ' + c.node.path)}">
                     #${cIdx + 1} (${c.score}%)
                   </button>
@@ -2018,26 +2399,27 @@
       ` : `<span class="text-slate-500 italic">Chưa có dữ liệu PSD để đối chiếu</span>`;
 
       return `
-        <tr class="hover:bg-slate-800/40 transition">
+        <tr class="hover:bg-slate-800/40 transition ${isDup ? 'bg-fuchsia-950/10' : ''}">
           <td class="p-3 text-slate-500 font-mono">${displayNo + 1}</td>
           <td class="p-3">
             <div class="flex items-center gap-3">
-              <button onclick="openCompareModal(${idx})" class="w-14 h-14 shrink-0 checker-bg rounded-lg border border-slate-700 hover:border-emerald-400 flex items-center justify-center p-1 overflow-hidden transition" title="Bấm để phóng to so sánh">
+              <button onclick="openCompareModal(${idx})" class="w-14 h-14 shrink-0 checker-bg rounded-lg border border-slate-700 hover:border-emerald-400 flex items-center justify-center p-1 overflow-hidden transition" title="Bấm để phóng to & chồng lớp so sánh">
                 <img src="${row.asset.fp.thumb}" class="max-w-full max-h-full object-contain">
               </button>
               <div class="min-w-0">
                 <div class="font-medium text-slate-100 break-all">${escHtml(row.asset.path)}</div>
-                <div class="text-[11px] text-slate-500 mt-0.5">Gốc: ${row.asset.origW}×${row.asset.origH}px <span class="text-slate-600">(không dùng so khớp)</span></div>
+                <div class="text-[11px] text-slate-500 mt-0.5">Gốc: ${row.asset.origW}×${row.asset.origH}px • Nội dung: ${row.asset.fp.trimW}×${row.asset.fp.trimH}px</div>
               </div>
             </div>
           </td>
-          <td class="p-3 text-center">
+          <td class="p-3 text-center" title="${escHtml(scoreTitle)}">
             <div class="font-bold text-sm ${row.status === 'OK' ? 'text-emerald-400' : (row.status === 'WARN' ? 'text-amber-400' : 'text-rose-400')}">${score}%</div>
             <div class="w-16 mx-auto bg-slate-800 rounded-full h-1.5 mt-1 overflow-hidden">
               <div class="${barColor} h-1.5" style="width: ${score}%"></div>
             </div>
+            ${bd ? `<div class="text-[9px] text-slate-500 mt-1">H:${bd.shape} M:${bd.color} N:${bd.zncc}</div>` : ''}
           </td>
-          <td class="p-3">${statusBadge}</td>
+          <td class="p-3">${statusBadge}${manualBtns}</td>
           <td class="p-3">${psdCell}</td>
           <td class="p-3">
             <input type="text" value="${escHtml(row.note)}" oninput="updateQaNote(${idx}, this.value)" placeholder="Nhập ghi chú QA..." class="w-full bg-slate-950/70 border border-slate-700 focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none">
@@ -2090,58 +2472,252 @@
     }
 
     container.innerHTML = list.slice(0, 300).map(n => `
-      <div class="bg-slate-950 border ${n.matchedCount > 0 ? 'border-emerald-800/70' : 'border-slate-800'} rounded-lg p-2 space-y-1.5">
+      <div class="bg-slate-950 border ${n.matchedCount > 1 ? 'border-fuchsia-700/80' : (n.matchedCount > 0 ? 'border-emerald-800/70' : 'border-slate-800')} rounded-lg p-2 space-y-1.5">
         <div class="h-20 checker-bg rounded flex items-center justify-center p-1 overflow-hidden cursor-pointer" onclick="openPsdSingleModal(${n.id})">
           <img src="${n.fp.thumb}" class="max-w-full max-h-full object-contain">
         </div>
         <div class="flex flex-wrap items-center gap-1">
           <span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-sky-300">${escHtml(n.type)}</span>
           ${n.hidden ? '<span class="px-1 py-0.5 rounded text-[9px] bg-amber-950 text-amber-300">Ẩn</span>' : ''}
-          ${n.matchedCount > 0 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-emerald-950 text-emerald-300">Khớp (${n.matchedCount})</span>` : '<span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400">Chưa khớp</span>'}
+          ${n.clippedToDoc ? '<span class="px-1 py-0.5 rounded text-[9px] bg-cyan-950 text-cyan-300">Khổ PSD</span>' : ''}
+          ${n.matchedCount > 1 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-fuchsia-950 text-fuchsia-300">Trùng (${n.matchedCount})</span>` : (n.matchedCount > 0 ? `<span class="px-1 py-0.5 rounded text-[9px] bg-emerald-950 text-emerald-300">Khớp (${n.matchedCount})</span>` : '<span class="px-1 py-0.5 rounded text-[9px] bg-slate-800 text-slate-400">Chưa khớp</span>')}
         </div>
         <div class="text-[11px] text-slate-200 break-all line-clamp-2" title="${escHtml(n.file + ' → ' + n.path)}">${escHtml(n.path)}</div>
       </div>
     `).join('') + (list.length > 300 ? `<div class="col-span-2 text-center text-[11px] text-slate-500 py-2">Đang hiển thị 300/${list.length} mục — dùng ô tìm kiếm để thu hẹp.</div>` : '');
   }
 
-  // ==================== 7. MODAL PHÓNG TO SO SÁNH ====================
+  // ==================== 7. MODAL PHÓNG TO & SO SÁNH (SIDE / OVERLAY / DIFF HEATMAP) ====================
   function openCompareModal(resultIndex) {
-    const row = scanResults[resultIndex];
+    currentModalResultIdx = resultIndex;
+    currentModalViewMode = 'side';
+    currentModalOverlayAlpha = 50;
+    renderCompareModalContent();
+    document.getElementById('compareModal').classList.remove('hidden');
+  }
+
+  function setModalViewMode(mode) {
+    currentModalViewMode = mode;
+    renderCompareModalContent();
+  }
+
+  function updateModalOverlayAlpha(val) {
+    currentModalOverlayAlpha = parseInt(val, 10) || 0;
+    const img = document.getElementById('modalOverlayPsdImg');
+    const lbl = document.getElementById('modalOverlayPct');
+    if (img) img.style.opacity = (currentModalOverlayAlpha / 100).toFixed(2);
+    if (lbl) lbl.innerText = `${currentModalOverlayAlpha}%`;
+  }
+
+  function drawDiffHeatmap(canvasId, assetFp, nodeFp, cand) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const scale = 7;
+    const size = SIG_SIZE * scale;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const small = document.createElement('canvas');
+    small.width = SIG_SIZE;
+    small.height = SIG_SIZE;
+    const sCtx = small.getContext('2d');
+    const img = sCtx.createImageData(SIG_SIZE, SIG_SIZE);
+
+    const a = assetFp.sig;
+    const b = nodeFp.sig;
+    const flipX = !!cand.flipped;
+    const rot = cand.rot || 0;
+    const dx = cand.dx || 0;
+    const dy = cand.dy || 0;
+
+    for (let y = 0; y < SIG_SIZE; y++) {
+      const sy = y + dy;
+      for (let x = 0; x < SIG_SIZE; x++) {
+        const iA = y * SIG_SIZE + x;
+        const pA = iA * 4;
+        const sx = x + dx;
+
+        let r2 = 0, g2 = 0, b2 = 0, a2 = 0;
+        if (sy >= 0 && sy < SIG_SIZE && sx >= 0 && sx < SIG_SIZE) {
+          const tx = flipX ? (SIG_SIZE - 1 - sx) : sx;
+          let bx, by;
+          if (rot === 0) { bx = tx; by = sy; }
+          else if (rot === 1) { bx = SIG_SIZE - 1 - sy; by = tx; }
+          else if (rot === 2) { bx = SIG_SIZE - 1 - tx; by = SIG_SIZE - 1 - sy; }
+          else { bx = sy; by = SIG_SIZE - 1 - tx; }
+          const pB = (by * SIG_SIZE + bx) * 4;
+          r2 = b[pB]; g2 = b[pB + 1]; b2 = b[pB + 2]; a2 = b[pB + 3];
+        }
+
+        const r1 = a[pA], g1 = a[pA + 1], b1 = a[pA + 2], a1 = a[pA + 3];
+        if (a1 < 16 && a2 < 16) {
+          img.data[pA] = 15; img.data[pA + 1] = 23; img.data[pA + 2] = 42; img.data[pA + 3] = 255;
+        } else {
+          const ad = Math.abs(a1 - a2) / 255;
+          const cd = (Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2)) / (3 * 255);
+          const diff = Math.min(1, Math.max(ad, cd * 1.4));
+          // Xanh ngọc = giống hệt, Vàng = hơi khác, Đỏ = khác rõ
+          let rr, gg, bb;
+          if (diff < 0.25) {
+            const t = diff / 0.25;
+            rr = Math.round(16 + t * 220);
+            gg = Math.round(185 + t * 30);
+            bb = Math.round(129 - t * 90);
+          } else {
+            const t = (diff - 0.25) / 0.75;
+            rr = Math.round(236 + t * 19);
+            gg = Math.round(215 - t * 165);
+            bb = Math.round(39 + t * 25);
+          }
+          img.data[pA] = rr; img.data[pA + 1] = gg; img.data[pA + 2] = bb; img.data[pA + 3] = 255;
+        }
+      }
+    }
+    sCtx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(small, 0, 0, size, size);
+  }
+
+  function renderCompareModalContent() {
+    const row = scanResults[currentModalResultIdx];
     if (!row) return;
     const cand = row.candidates[row.selectedCandidateIdx];
     document.getElementById('modalTitle').innerText = `So sánh trực quan • Độ giống: ${row.bestScore}%`;
 
-    const leftHtml = `
-      <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
-        <div class="text-xs font-semibold text-emerald-400">📁 Asset trong Folder / ZIP</div>
-        <div class="h-60 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
-          <img src="${row.asset.fp.thumb}" class="max-w-full max-h-full object-contain" style="image-rendering: auto;">
+    const modeTabs = cand ? `
+      <div class="md:col-span-2 flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
+        <div class="flex flex-wrap gap-1.5">
+          <button onclick="setModalViewMode('side')" class="px-3 py-1 rounded-lg text-xs font-semibold transition ${currentModalViewMode === 'side' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">Song song</button>
+          <button onclick="setModalViewMode('overlay')" class="px-3 py-1 rounded-lg text-xs font-semibold transition ${currentModalViewMode === 'overlay' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">Chồng lớp (Overlay)</button>
+          <button onclick="setModalViewMode('diff')" class="px-3 py-1 rounded-lg text-xs font-semibold transition ${currentModalViewMode === 'diff' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">Bản đồ khác biệt (Diff)</button>
         </div>
-        <div class="text-xs text-slate-200 break-all">${escHtml(row.asset.path)}</div>
-        <div class="text-[11px] text-slate-500">Kích thước ảnh gốc: ${row.asset.origW}×${row.asset.origH}px • Vùng nội dung: ${row.asset.fp.trimW}×${row.asset.fp.trimH}px</div>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+          ${formatTransformTags(cand)}
+        </div>
+      </div>
+    ` : '';
+
+    let stageHtml = '';
+    if (!cand || currentModalViewMode === 'side') {
+      const leftHtml = `
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+          <div class="text-xs font-semibold text-emerald-400">📁 Asset trong Folder / ZIP</div>
+          <div class="compare-stage checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+            <img src="${row.asset.fp.thumb}">
+          </div>
+          <div class="text-xs text-slate-200 break-all">${escHtml(row.asset.path)}</div>
+          <div class="text-[11px] text-slate-500">Gốc: ${row.asset.origW}×${row.asset.origH}px • Nội dung: ${row.asset.fp.trimW}×${row.asset.fp.trimH}px</div>
+        </div>
+      `;
+      const rightHtml = cand ? `
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+          <div class="text-xs font-semibold text-sky-400">🎨 Khối hình khớp trong PSD (${escHtml(cand.node.type)})</div>
+          <div class="compare-stage checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+            <img src="${cand.node.fp.thumb}">
+          </div>
+          <div class="text-xs text-slate-200 break-all">${escHtml(cand.node.file)} → ${escHtml(cand.node.path)}</div>
+          <div class="text-[11px] text-slate-500">Nội dung PSD: ${cand.node.fp.trimW}×${cand.node.fp.trimH}px${cand.node.hidden ? ' • Layer/Folder đang ẩn' : ''}</div>
+        </div>
+      ` : `
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-center justify-center text-xs text-slate-500">
+          Không tìm thấy hình ảnh ứng viên nào trong PSD.
+        </div>
+      `;
+      stageHtml = leftHtml + rightHtml;
+    } else if (currentModalViewMode === 'overlay') {
+      const transformCss = `${cand.flipped ? 'scaleX(-1) ' : ''}${cand.rot ? `rotate(${-cand.rot * 90}deg)` : ''}`.trim();
+      stageHtml = `
+        <div class="md:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-emerald-400 font-semibold">Dưới: Asset • Trên: PSD (Độ mờ: <span id="modalOverlayPct">${currentModalOverlayAlpha}%</span>)</span>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-slate-400">Asset</span>
+              <input type="range" min="0" max="100" value="${currentModalOverlayAlpha}" oninput="updateModalOverlayAlpha(this.value)" class="w-44 accent-sky-500">
+              <span class="text-[11px] text-slate-400">PSD</span>
+            </div>
+          </div>
+          <div class="relative h-80 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+            <img src="${row.asset.fp.thumb}" class="max-w-full max-h-full object-contain pointer-events-none select-none">
+            <img id="modalOverlayPsdImg" src="${cand.node.fp.thumb}" style="opacity: ${(currentModalOverlayAlpha / 100).toFixed(2)};${transformCss ? ` transform: ${transformCss};` : ''}" class="absolute inset-0 m-auto max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] object-contain pointer-events-none select-none">
+          </div>
+          <div class="text-[11px] text-slate-400 break-all">Asset: <b>${escHtml(row.asset.path)}</b> &nbsp;↔&nbsp; PSD: <b>${escHtml(cand.node.file)} → ${escHtml(cand.node.path)}</b></div>
+        </div>
+      `;
+    } else {
+      stageHtml = `
+        <div class="md:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-sky-300 font-semibold">Bản đồ khác biệt pixel (32×32 đã căn chỉnh)</span>
+            <span class="text-[11px] text-slate-400">🟢 Giống hệt &nbsp;•&nbsp; 🟡 Hơi lệch &nbsp;•&nbsp; 🔴 Khác biệt rõ</span>
+          </div>
+          <div class="h-72 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
+            <canvas id="modalDiffCanvas" class="rounded border border-slate-700 max-w-full max-h-full"></canvas>
+          </div>
+        </div>
+      `;
+    }
+
+    const bd = cand?.breakdown;
+    const metricBar = (label, val, color) => `
+      <div class="space-y-1">
+        <div class="flex justify-between text-[11px]">
+          <span class="text-slate-400">${label}</span>
+          <span class="font-semibold text-slate-200">${val}%</span>
+        </div>
+        <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+          <div class="${color} h-1.5" style="width:${Math.max(0, Math.min(100, val))}%"></div>
+        </div>
       </div>
     `;
-
-    const rightHtml = cand ? `
-      <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
-        <div class="text-xs font-semibold text-sky-400">🎨 Khối hình khớp trong PSD (${escHtml(cand.node.type)}${cand.flipped ? ' • Flip X' : ''})</div>
-        <div class="h-60 checker-bg rounded-lg flex items-center justify-center p-3 overflow-hidden">
-          <img src="${cand.node.fp.thumb}" class="max-w-full max-h-full object-contain">
+    const breakdownHtml = bd ? `
+      <div class="md:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-slate-200">📊 Chi tiết điểm thành phần</span>
+          <div class="flex flex-wrap gap-1.5 text-[10px]">
+            ${bd.bothFlat ? '<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Ảnh mảng màu trơn (ưu tiên màu)</span>' : ''}
+            ${bd.oneFlat ? '<span class="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">⚠️ 1 bên có chi tiết, 1 bên trống</span>' : ''}
+          </div>
         </div>
-        <div class="text-xs text-slate-200 break-all">${escHtml(cand.node.file)} → ${escHtml(cand.node.path)}</div>
-        <div class="text-[11px] text-slate-500">Vùng nội dung trong PSD: ${cand.node.fp.trimW}×${cand.node.fp.trimH}px${cand.node.hidden ? ' • Layer/Folder đang ẩn' : ''}</div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+          ${metricBar('Hình dáng (IoU)', bd.shape, 'bg-emerald-500')}
+          ${metricBar('Màu sắc', bd.color, 'bg-sky-500')}
+          ${metricBar('Nét (Sobel)', bd.edge, 'bg-indigo-500')}
+          ${metricBar('Cấu trúc (ZNCC)', bd.zncc, 'bg-violet-500')}
+          ${metricBar('Histogram', bd.hist, 'bg-amber-500')}
+          ${metricBar('Tỷ lệ khung', bd.ratio, 'bg-cyan-500')}
+        </div>
       </div>
-    ` : `
-      <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-center justify-center text-xs text-slate-500">
-        Không tìm thấy hình ảnh ứng viên nào trong PSD.
-      </div>
-    `;
+    ` : '';
 
-    document.getElementById('modalBody').innerHTML = leftHtml + rightHtml;
-    document.getElementById('compareModal').classList.remove('hidden');
+    const { threshold: mThr, warnThreshold: mWarn } = getThresholds();
+    const candListHtml = (row.candidates.length > 1) ? `
+      <div class="md:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+        <div class="text-[11px] font-semibold text-slate-300">Top ${row.candidates.length} ứng viên gần nhất trong PSD (bấm để đổi):</div>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          ${row.candidates.map((c, cIdx) => `
+            <button onclick="selectCandidate(${currentModalResultIdx}, ${cIdx})" class="text-left p-2 rounded-lg border transition ${cIdx === row.selectedCandidateIdx ? 'bg-sky-950/60 border-sky-500' : 'bg-slate-900 border-slate-800 hover:border-slate-600'}">
+              <div class="h-14 checker-bg rounded flex items-center justify-center p-1 mb-1">
+                <img src="${c.node.fp.thumb}" class="max-w-full max-h-full object-contain">
+              </div>
+              <div class="text-[11px] font-bold ${c.score >= mThr ? 'text-emerald-400' : (c.score >= mWarn ? 'text-amber-400' : 'text-rose-400')}">#${cIdx + 1} • ${c.score}%</div>
+              <div class="text-[10px] text-slate-400 truncate" title="${escHtml(c.node.path)}">${escHtml(c.node.path)}</div>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    document.getElementById('modalBody').innerHTML = modeTabs + stageHtml + breakdownHtml + candListHtml;
+
+    if (cand && currentModalViewMode === 'diff') {
+      const sigA = (cand.variant === 'Core' && row.asset.fp.core) ? row.asset.fp.core : row.asset.fp;
+      const sigB = (cand.variant === 'Core' && cand.node.fp.core) ? cand.node.fp.core : cand.node.fp;
+      drawDiffHeatmap('modalDiffCanvas', sigA, sigB, cand);
+    }
   }
 
   function openPsdSingleModal(nodeId) {
+    currentModalResultIdx = -1;
     const node = psdVisualNodes.find(n => n.id === nodeId);
     if (!node) return;
     document.getElementById('modalTitle').innerText = `Chi tiết PSD • ${node.type}`;
@@ -2152,13 +2728,14 @@
         </div>
         <div class="text-xs text-sky-300 font-semibold">${escHtml(node.file)}</div>
         <div class="text-xs text-slate-200 break-all">${escHtml(node.path)}</div>
-        <div class="text-[11px] text-slate-500">Vùng nội dung: ${node.fp.trimW}×${node.fp.trimH}px ${node.hidden ? '• Đang ẩn trong PSD' : ''}</div>
+        <div class="text-[11px] text-slate-500">Vùng nội dung: ${node.fp.trimW}×${node.fp.trimH}px ${node.hidden ? '• Đang ẩn trong PSD' : ''}${node.clippedToDoc ? ' • Đã cắt theo khổ PSD' : ''}</div>
       </div>
     `;
     document.getElementById('compareModal').classList.remove('hidden');
   }
 
   function closeCompareModal() {
+    currentModalResultIdx = -1;
     document.getElementById('compareModal').classList.add('hidden');
   }
 
@@ -2168,12 +2745,22 @@
 
   // ==================== 8. XUẤT GOOGLE SHEETS & CSV ====================
   function buildReportRows() {
-    const header = ['STT', 'Asset (Folder/ZIP)', 'Kết quả', 'Độ giống (%)', 'File PSD', 'Layer / Folder khớp trong PSD', 'Ghi chú QA'];
+    const header = ['STT', 'Asset (Folder/ZIP)', 'Kết quả', 'Độ giống (%)', 'File PSD', 'Layer / Folder khớp trong PSD', 'Trùng Layer', 'Chi tiết điểm (H/M/N/Z)', 'Ghi chú QA'];
     const rows = scanResults.map((r, i) => {
       const cand = r.candidates[r.selectedCandidateIdx];
-      const statusText = r.status === 'OK' ? 'Có trong PSD' : (r.status === 'WARN' ? 'Gần giống' : 'Thiếu trong PSD');
+      const statusText = r.status === 'OK' ? `Có trong PSD${r.manualStatus ? ' (QA)' : ''}` : (r.status === 'WARN' ? 'Gần giống' : `Thiếu trong PSD${r.manualStatus ? ' (QA)' : ''}`);
       const psdFile = cand ? cand.node.file : '';
-      const psdPath = cand ? `[${cand.node.type}${cand.node.hidden ? ' - Ẩn' : ''}${cand.flipped ? ' - FlipX' : ''}] ${cand.node.path}` : '';
+      const flags = cand ? [
+        cand.node.type,
+        cand.node.hidden ? 'Ẩn' : '',
+        cand.node.clippedToDoc ? 'KhổPSD' : '',
+        cand.variant === 'Core' ? 'Core' : '',
+        cand.flipped ? 'FlipX' : '',
+        cand.rot ? `Xoay${cand.rot * 90}` : ''
+      ].filter(Boolean).join(' - ') : '';
+      const psdPath = cand ? `[${flags}] ${cand.node.path}` : '';
+      const dupText = (r.status !== 'ERR' && cand && cand.node.matchedCount > 1) ? `Trùng x${cand.node.matchedCount}` : '';
+      const bdText = cand?.breakdown ? `H:${cand.breakdown.shape}% M:${cand.breakdown.color}% N:${cand.breakdown.edge}% Z:${cand.breakdown.zncc}%` : '';
       return [
         i + 1,
         r.asset.path,
@@ -2181,6 +2768,8 @@
         `${r.bestScore}%`,
         psdFile,
         psdPath,
+        dupText,
+        bdText,
         r.note || ''
       ];
     });
@@ -2194,7 +2783,7 @@
     const tsv = [header, ...rows].map(r => r.map(cleanCell).join('\t')).join('\n');
 
     try {
-      await navigator.clipboard.writeText(tsv);
+      await safeCopyText(tsv);
       const btn = document.getElementById('copyBtn');
       const oldText = btn.innerText;
       btn.innerText = '✅ Đã copy! Dán (Ctrl+V) vào Google Sheets';
@@ -2266,7 +2855,7 @@
   }
 
   function isFontAllowed(fontName, baseFonts) {
-    if (!baseFonts.length) return null;
+    if (!baseFonts.length) return null; // Chưa cấu hình rule
     const norm = String(fontName || '').toLowerCase().replace(/[\s_-]+/g, '');
     return baseFonts.some(base => {
       const bNorm = base.replace(/[\s_-]+/g, '');
@@ -2289,7 +2878,11 @@
   function isPathIgnoredForOcr(pathStr, ignoreTokens) {
     if (!ignoreTokens.length) return false;
     const segments = String(pathStr || '').toLowerCase().split(/\s*\/\s*/);
-    return ignoreTokens.some(tok => segments.some(seg => seg === tok || seg.startsWith(tok + ' ') || seg.startsWith(tok + '_') || seg.includes(tok)));
+    return ignoreTokens.some(tok => {
+      const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(^|[_\\-\\s\\d])${escaped}([_\\-\\s\\d]|$)`);
+      return segments.some(seg => seg === tok || re.test(seg));
+    });
   }
 
   function onOcrIgnoreChange() {
@@ -2375,7 +2968,7 @@
     const status = kind === 'TEXT' ? evaluateTextLayerStatus(item, baseFonts) : evaluatePixelLayerStatus(item);
     const msg = buildFixMessageForRow({ kind, item, status });
     try {
-      await navigator.clipboard.writeText(msg);
+      await safeCopyText(msg);
       if (btnEl) {
         const old = btnEl.innerText;
         btnEl.innerText = '✅ Đã copy';
@@ -2395,7 +2988,7 @@
     ];
     const text = lines.join('\n');
     try {
-      await navigator.clipboard.writeText(text);
+      await safeCopyText(text);
       const btn = document.getElementById('copyArtistBtn');
       const old = btn.innerText;
       btn.innerText = `✅ Đã copy ${issues.length} lỗi!`;
@@ -2470,6 +3063,7 @@
       ? 'px-1.5 py-0.5 rounded-full text-[10px] bg-rose-950 text-rose-300 border border-rose-800'
       : 'px-1.5 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300';
 
+    // Font Inventory pills
     const invBox = document.getElementById('fontInventoryBox');
     document.getElementById('clearFontFilterBtn').classList.toggle('hidden', !selectedFontFilter);
     if (!fontCounts.size) {
@@ -2491,10 +3085,11 @@
           icon = '❌';
         }
         if (isActive) cls += ' ring-2 ring-sky-400';
-        return `<button onclick="setFontFilter('${escHtml(fname).replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition ${cls}">${icon} ${escHtml(fname)} <span class="opacity-75">(${cnt})</span></button>`;
+        return `<button data-font="${escHtml(fname)}" onclick="setFontFilter(this.dataset.font)" class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition ${cls}">${icon} ${escHtml(fname)} <span class="opacity-75">(${cnt})</span></button>`;
       }).join('');
     }
 
+    // Filter table
     const filter = document.getElementById('textFilterSelect').value;
     const query = (document.getElementById('textSearchInput').value || '').trim().toLowerCase();
     const allRows = getFilteredTextRows();
@@ -2634,7 +3229,28 @@
     document.getElementById('compareModal').classList.remove('hidden');
   }
 
-  // Tiền xử lý ảnh 2 chế độ + kiểm tra đặc trưng hình học để loại bỏ hình khối/nút trơn/glow không chứa nét chữ
+  // Tiền xử lý ảnh 3 chế độ (Normal + Inverted + Otsu Binarized) + đo cạnh theo màu RGB để không bỏ sót chữ màu trên nền cùng độ sáng
+  function computeOtsuThreshold(hist, total) {
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sumB = 0, wB = 0, varMax = 0, threshold = 128;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (wB === 0) continue;
+      const wF = total - wB;
+      if (wF === 0) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const varBetween = wB * wF * (mB - mF) * (mB - mF);
+      if (varBetween > varMax) {
+        varMax = varBetween;
+        threshold = t;
+      }
+    }
+    return threshold;
+  }
+
   function prepareOcrCanvasesFromSrc(dataUrl) {
     return new Promise((resolve) => {
       const img = new Image();
@@ -2659,63 +3275,101 @@
         let hardAlphaPixels = 0;
         let softAlphaPixels = 0;
         let lumSum = 0;
+        let borderLumSum = 0;
+        let borderCount = 0;
         let internalSharpEdges = 0;
         const totalContentPx = cw * ch;
 
         const normalCanvas = document.createElement('canvas');
-        normalCanvas.width = w;
-        normalCanvas.height = h;
+        normalCanvas.width = w; normalCanvas.height = h;
         const nCtx = normalCanvas.getContext('2d');
         const nImg = nCtx.createImageData(w, h);
 
         const invertedCanvas = document.createElement('canvas');
-        invertedCanvas.width = w;
-        invertedCanvas.height = h;
+        invertedCanvas.width = w; invertedCanvas.height = h;
         const iCtx = invertedCanvas.getContext('2d');
         const iImg = iCtx.createImageData(w, h);
 
+        const binaryCanvas = document.createElement('canvas');
+        binaryCanvas.width = w; binaryCanvas.height = h;
+        const bCtx = binaryCanvas.getContext('2d');
+        const bImg = bCtx.createImageData(w, h);
+
         const lumArr = new Float32Array(w * h);
         const alphaArr = new Uint8Array(w * h);
+        const lumHist = new Uint32Array(256);
 
-        for (let idx = 0, i = 0; i < srcData.length; i += 4, idx++) {
-          const aByte = srcData[i + 3];
-          const a = aByte / 255;
-          const lum = 0.299 * srcData[i] + 0.587 * srcData[i + 1] + 0.114 * srcData[i + 2];
-          lumArr[idx] = lum;
-          alphaArr[idx] = aByte;
+        for (let y = 0; y < h; y++) {
+          const nearBorder = (y >= pad && y < pad + 4) || (y >= pad + ch - 4 && y < pad + ch);
+          for (let x = 0; x < w; x++) {
+            const idx = y * w + x;
+            const i = idx * 4;
+            const aByte = srcData[i + 3];
+            const a = aByte / 255;
+            const lum = 0.299 * srcData[i] + 0.587 * srcData[i + 1] + 0.114 * srcData[i + 2];
+            lumArr[idx] = lum;
+            alphaArr[idx] = aByte;
 
-          if (aByte > 20) softAlphaPixels++;
-          if (aByte > 80) {
-            opaquePixels++;
-            lumSum += lum;
+            if (aByte > 20) softAlphaPixels++;
+            if (aByte > 80) {
+              opaquePixels++;
+              lumSum += lum;
+              lumHist[Math.min(255, Math.max(0, Math.round(lum)))]++;
+              const isEdge = nearBorder || (x >= pad && x < pad + 4) || (x >= pad + cw - 4 && x < pad + cw);
+              if (isEdge) { borderLumSum += lum; borderCount++; }
+            }
+            if (aByte > 180) hardAlphaPixels++;
+
+            const gNorm = Math.round(lum * a + 255 * (1 - a));
+            nImg.data[i] = gNorm; nImg.data[i + 1] = gNorm; nImg.data[i + 2] = gNorm; nImg.data[i + 3] = 255;
+
+            const gInv = Math.round((255 - lum) * a + 255 * (1 - a));
+            iImg.data[i] = gInv; iImg.data[i + 1] = gInv; iImg.data[i + 2] = gInv; iImg.data[i + 3] = 255;
           }
-          if (aByte > 180) hardAlphaPixels++;
-
-          const gNorm = Math.round(lum * a + 255 * (1 - a));
-          nImg.data[i] = gNorm; nImg.data[i + 1] = gNorm; nImg.data[i + 2] = gNorm; nImg.data[i + 3] = 255;
-
-          const gInv = Math.round((255 - lum) * a + 255 * (1 - a));
-          iImg.data[i] = gInv; iImg.data[i + 1] = gInv; iImg.data[i + 2] = gInv; iImg.data[i + 3] = 255;
         }
 
+        // Đếm cạnh tương phản RGB (bắt cả chữ màu đỏ/vàng trên nền xanh cùng độ sáng!)
         for (let y = pad; y < pad + ch - 1; y++) {
           const row = y * w;
           for (let x = pad; x < pad + cw - 1; x++) {
             const p = row + x;
             if (alphaArr[p] > 120) {
-              if (alphaArr[p + 1] > 120 && Math.abs(lumArr[p] - lumArr[p + 1]) > 32) internalSharpEdges++;
-              if (alphaArr[p + w] > 120 && Math.abs(lumArr[p] - lumArr[p + w]) > 32) internalSharpEdges++;
+              const i0 = p * 4;
+              if (alphaArr[p + 1] > 120) {
+                const i1 = (p + 1) * 4;
+                const rgbDiff = Math.abs(srcData[i0] - srcData[i1]) + Math.abs(srcData[i0 + 1] - srcData[i1 + 1]) + Math.abs(srcData[i0 + 2] - srcData[i1 + 2]);
+                if (Math.abs(lumArr[p] - lumArr[p + 1]) > 28 || rgbDiff > 68) internalSharpEdges++;
+              }
+              if (alphaArr[p + w] > 120) {
+                const i2 = (p + w) * 4;
+                const rgbDiff = Math.abs(srcData[i0] - srcData[i2]) + Math.abs(srcData[i0 + 1] - srcData[i2 + 1]) + Math.abs(srcData[i0 + 2] - srcData[i2 + 2]);
+                if (Math.abs(lumArr[p] - lumArr[p + w]) > 28 || rgbDiff > 68) internalSharpEdges++;
+              }
             }
           }
         }
-
-        nCtx.putImageData(nImg, 0, 0);
-        iCtx.putImageData(iImg, 0, 0);
 
         const avgLum = opaquePixels > 0 ? (lumSum / opaquePixels) : 0;
         const opaqueRatio = totalContentPx > 0 ? (opaquePixels / totalContentPx) : 0;
         const internalEdgeDensity = opaquePixels > 0 ? (internalSharpEdges / opaquePixels) : 0;
         const hardAlphaRatio = softAlphaPixels > 0 ? (hardAlphaPixels / softAlphaPixels) : 0;
+
+        // Xác định nền sáng hay nền tối bằng viền ngoài khi là nút/khung đặc
+        const refLum = (opaqueRatio > 0.45 && borderCount > 16) ? (borderLumSum / borderCount) : avgLum;
+        const otsuT = computeOtsuThreshold(lumHist, Math.max(1, opaquePixels));
+        const darkBg = refLum < 128 && opaqueRatio > 0.45;
+        for (let idx = 0, i = 0; i < srcData.length; i += 4, idx++) {
+          let val = 255;
+          if (alphaArr[idx] > 80) {
+            const isBright = lumArr[idx] >= otsuT;
+            val = darkBg ? (isBright ? 0 : 255) : (isBright ? 255 : 0);
+          }
+          bImg.data[i] = val; bImg.data[i + 1] = val; bImg.data[i + 2] = val; bImg.data[i + 3] = 255;
+        }
+
+        nCtx.putImageData(nImg, 0, 0);
+        iCtx.putImageData(iImg, 0, 0);
+        bCtx.putImageData(bImg, 0, 0);
 
         let skipReason = '';
         if (opaqueRatio > 0.65 && internalEdgeDensity < 0.015) {
@@ -2724,13 +3378,17 @@
           skipReason = 'Hiệu ứng mờ / glow (không có nét chữ sắc)';
         }
 
-        const primary = avgLum > 128 ? invertedCanvas : normalCanvas;
-        const secondary = avgLum > 128 ? normalCanvas : invertedCanvas;
+        // Nếu nút đặc nền tối chữ trắng -> thử inverted trước; chữ sáng trên nền trong suốt -> inverted trước
+        const preferInverted = darkBg || (opaqueRatio <= 0.45 && avgLum > 128);
+        const primary = preferInverted ? invertedCanvas : normalCanvas;
+        const secondary = preferInverted ? normalCanvas : invertedCanvas;
 
         resolve({
           primary,
           secondary,
-          shouldTrySecondary: opaqueRatio > 0.45 || avgLum > 95,
+          binary: binaryCanvas,
+          shouldTrySecondary: opaqueRatio > 0.40 || avgLum > 90,
+          shouldTryBinary: opaqueRatio > 0.45 && internalEdgeDensity >= 0.018,
           skipReason
         });
       };
@@ -2786,6 +3444,7 @@
       return cleanRatio >= 0.65 && validWords.length > 0 && totalAlnum >= 2;
     }
 
+    // Strict mode (Mặc định): lọc mạnh các từ 1-2 ký tự rác từ nhân vật/mây/hình vẽ
     if (cleanRatio < 0.78) return false;
     const wordMinConf = nameSuspect ? 48 : 70;
     const sourceWords = words.length
@@ -2801,16 +3460,20 @@
     }
     if (!cleanWords.length) return false;
 
+    // 1. Có ít nhất 1 từ >= 3 ký tự chữ/số rõ ràng với độ tin cậy cao
     const hasStrongLongWord = cleanWords.some(w => w.alnum.length >= 3 && w.conf >= (nameSuspect ? 55 : 74));
     if (hasStrongLongWord) return true;
 
+    // 2. Hoặc có >= 2 từ sạch trở lên (VD: "Lv 10", "To Go")
     if (cleanWords.length >= 2) {
       const avgConf = cleanWords.reduce((s, w) => s + w.conf, 0) / cleanWords.length;
       if (avgConf >= 72) return true;
     }
 
+    // 3. Hoặc là số >= 2 chữ số (VD: "100", "99") với độ tin cậy cao
     if (cleanWords.some(w => /^\d{2,}$/.test(w.alnum) && w.conf >= 76)) return true;
 
+    // 4. Hoặc từ khóa UI 2 chữ in hoa chính xác (OK, GO, VS, HP, LV...)
     if (cleanWords.some(w => UI_2CHAR_WHITELIST.has(w.alnum) && w.conf >= 82)) return true;
 
     return false;
@@ -2887,6 +3550,14 @@
                 best = cand2;
               }
             }
+
+            if (!best.isMergedText && prepped.shouldTryBinary && !ocrAbort) {
+              const ret3 = await worker.recognize(prepped.binary, {}, { tsv: true });
+              const cand3 = evaluateOcrCandidate(ret3, p.nameSuspect, strictness);
+              if (cand3.isMergedText || cand3.confidence > best.confidence) {
+                best = cand3;
+              }
+            }
             p.ocrResult = best;
           }
         }
@@ -2953,7 +3624,7 @@
     const cleanCell = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
     const tsv = [header, ...rows].map(r => r.map(cleanCell).join('\t')).join('\n');
     try {
-      await navigator.clipboard.writeText(tsv);
+      await safeCopyText(tsv);
       const btn = document.getElementById('copyBtn');
       const oldText = btn.innerText;
       btn.innerText = '✅ Đã copy báo cáo Text/Font!';
