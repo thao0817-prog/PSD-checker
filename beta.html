@@ -427,6 +427,7 @@
   let psdVisualNodes = [];
   let psdTextLayers = [];
   let psdPixelLayers = [];
+  let mergedBgSources = []; // Layer ảnh nghi bị gộp chữ, giữ canvas gốc để so phần nền
   let assetVisualItems = [];
   let scanResults = [];
   let qaNotesMap = new Map(); // Lưu ghi chú theo path để không mất khi re-scan
@@ -1441,6 +1442,23 @@
     let cur = canvas;
     const cw = cur.width;
     const ch = cur.height;
+    const fill = (!node.children && typeof node.fillOpacity === 'number') ? Math.max(0, Math.min(1, node.fillOpacity)) : 1;
+    // Cắt 1 lớp effect theo đúng hình dạng layer (dùng khi Fill < 100%)
+    const clipToShape = layer => {
+      const x = layer.getContext('2d');
+      x.globalCompositeOperation = 'destination-in';
+      x.drawImage(canvas, 0, 0);
+      x.globalCompositeOperation = 'source-over';
+      return layer;
+    };
+    if (fill < 1) {
+      const body = document.createElement('canvas');
+      body.width = cw; body.height = ch;
+      const x = body.getContext('2d', { willReadFrequently: true });
+      x.globalAlpha = fill;
+      x.drawImage(canvas, 0, 0);
+      cur = body;
+    }
 
     // 1. Overlays bên trong alpha gốc: Gradient Overlay (GrFl) & Solid Fill / Color Overlay (SoFi)
     const activeGrads = toEffectArray(efs.gradientOverlay).filter(ef => ef && ef.enabled === true);
@@ -1457,7 +1475,7 @@
         if (op <= 0.01) continue;
         const gc = createGradientCanvas(cw, ch, gf);
         if (gc) {
-          drawCanvasWithBlendMode(oCtx, cw, ch, gc, 0, 0, cw, ch, gf.blendMode || 'normal', op, true);
+          drawCanvasWithBlendMode(oCtx, cw, ch, fill < 1 ? clipToShape(gc) : gc, 0, 0, cw, ch, gf.blendMode || 'normal', op, fill >= 1);
         }
       }
 
@@ -1471,7 +1489,7 @@
         const fCtx = fc.getContext('2d');
         fCtx.fillStyle = `rgb(${col.r},${col.g},${col.b})`;
         fCtx.fillRect(0, 0, cw, ch);
-        drawCanvasWithBlendMode(oCtx, cw, ch, fc, 0, 0, cw, ch, sf.blendMode || 'normal', op, true);
+        drawCanvasWithBlendMode(oCtx, cw, ch, fill < 1 ? clipToShape(fc) : fc, 0, 0, cw, ch, sf.blendMode || 'normal', op, fill >= 1);
       }
       cur = ov;
     }
@@ -1506,7 +1524,7 @@
         const lCtx = layer.getContext('2d');
         lCtx.filter = blur > 0 ? `blur(${blur / 2}px)` : 'none';
         lCtx.drawImage(inv, -pad - Math.cos(angle) * dist, -pad + Math.sin(angle) * dist);
-        drawCanvasWithBlendMode(bCtx, cw, ch, layer, 0, 0, cw, ch, ef.blendMode || 'normal', op, true);
+        drawCanvasWithBlendMode(bCtx, cw, ch, fill < 1 ? clipToShape(layer) : layer, 0, 0, cw, ch, ef.blendMode || 'normal', op, fill >= 1);
       }
       cur = base;
     }
@@ -1528,11 +1546,21 @@
         const pos = String(st.position || 'outside').toLowerCase();
         const outerR = pos === 'inside' ? 0 : (pos === 'center' ? Math.ceil(r * 0.5) : Math.ceil(r));
         const col = parsePsdColor(st.color) || { r: 0, g: 0, b: 0 };
-        const sil = createTintedSilhouette(cur, `rgb(${col.r},${col.g},${col.b})`);
+        const sil = createTintedSilhouette(fill < 1 ? canvas : cur, `rgb(${col.r},${col.g},${col.b})`);
 
         const nw = cur.width + outerR * 2;
         const nh = cur.height + outerR * 2;
         if (nw > MAX_COMP_DIM || nh > MAX_COMP_DIM) continue;
+        const sg = st.fillType === 'gradient' && st.gradient;
+        const strokeGrad = sg ? createGradientCanvas(nw, nh, { gradient: sg, angle: sg.angle, type: sg.style, scale: sg.scale, reverse: sg.reverse }) : null;
+        const paint = c => {
+          if (!strokeGrad) return;
+          c.save();
+          c.globalAlpha = 1;
+          c.globalCompositeOperation = 'source-in';
+          c.drawImage(strokeGrad, 0, 0);
+          c.restore();
+        };
 
         const out = document.createElement('canvas');
         out.width = nw; out.height = nh;
@@ -1551,10 +1579,40 @@
             }
           }
           oCtx.restore();
+          paint(oCtx);
+          if (fill < 1) {
+            // Fill thấp: khoét phần lõi để viền không tô đặc bên trong
+            oCtx.globalCompositeOperation = 'destination-out';
+            oCtx.drawImage(canvas, (nw - cw) / 2, (nh - ch) / 2);
+            oCtx.globalCompositeOperation = 'source-over';
+          }
           oCtx.drawImage(cur, outerR, outerR);
           padL += outerR; padT += outerR; padR += outerR; padB += outerR;
         } else {
           oCtx.drawImage(cur, 0, 0);
+          if (fill < 1) {
+            // Stroke Inside: phần hình bị phủ bởi vùng ngoài đã nới rộng thêm r px
+            const pad = Math.ceil(r) + 1;
+            const inv = document.createElement('canvas');
+            inv.width = nw + pad * 2; inv.height = nh + pad * 2;
+            const i = inv.getContext('2d');
+            i.fillStyle = `rgb(${col.r},${col.g},${col.b})`;
+            i.fillRect(0, 0, inv.width, inv.height);
+            i.globalCompositeOperation = 'destination-out';
+            i.drawImage(cur, pad, pad);
+            const ring = document.createElement('canvas');
+            ring.width = nw; ring.height = nh;
+            const rc = ring.getContext('2d');
+            for (let a = 0; a < 16; a++) {
+              const ang = a / 16 * Math.PI * 2;
+              rc.drawImage(inv, -pad + Math.cos(ang) * r, -pad + Math.sin(ang) * r);
+            }
+            rc.globalCompositeOperation = 'destination-in';
+            rc.drawImage(canvas, (nw - cw) / 2, (nh - ch) / 2);
+            paint(rc);
+            oCtx.globalAlpha = op;
+            oCtx.drawImage(ring, 0, 0);
+          }
         }
         cur = out;
       }
@@ -1654,6 +1712,14 @@
     return { canvas: clipCanvas, left: base.left, top: base.top, right: base.left + bw, bottom: base.top + bh, opacity: base.opacity, blendMode: base.blendMode || 'normal' };
   }
 
+  // Photoshop mặc định tắt "Blend Interior Effects as Group": Color Overlay Normal 100% phủ lên
+  // SAU blend mode của layer, nên màu nhìn thấy chính là màu overlay (không bị Divide... đổi màu).
+  function effectiveBlendMode(n) {
+    const covers = !n.blendInteriorElements && n.effects && !n.effects.disabled &&
+      toEffectArray(n.effects.solidFill).some(f => f.enabled && (f.blendMode || 'normal') === 'normal' && (f.opacity ?? 1) >= 0.99);
+    return covers ? 'normal' : (n.blendMode || 'normal');
+  }
+
   // Render 1 cây con của Folder PSD thành danh sách drawUnits (hỗ trợ folder effects lfxs & ẩn nhóm clipping theo base)
   function collectDrawUnits(nodes, inheritedOpacity) {
     const drawUnits = [];
@@ -1709,7 +1775,7 @@
             right: proc.right,
             bottom: proc.bottom,
             opacity: curOpacity,
-            blendMode: n.blendMode || 'normal',
+            blendMode: effectiveBlendMode(n),
             clipping: !!n.clipping
           });
         } else if (!n.clipping) {
@@ -1885,9 +1951,13 @@
     };
   }
 
-  function isTextSuspectName(layerName, fullPath) {
-    const target = `${layerName || ''} ${fullPath || ''}`;
-    return /(^|[_\-\s/])(txt|text|title|label|lbl|caption|sub|desc|msg|font|num|number|score|lv|level|price|cost|timer|countdown|dmg|damage|hp|atk|def|chu|tieude|noidung|qty|amount|value|copy|heading|header|footer|slogan)([_\-\s/\d]|$)/i.test(target);
+  function isTextSuspectName(layerName) {
+    const name = String(layerName || '').replace(/(\s+copy(\s+\d+)?)+$/i, '').trim();
+    if (!name || /^(layer|rectangle|shape|ellipse|group|polygon|line|vector smart object)\b/i.test(name)) return false;
+    // Từ khóa chữ rõ ràng
+    if (/(^|[_\-\s])(txt|text|title|label|lbl|caption|desc|msg|font|slogan|chu|tieude|noidung)([_\-\s\d]|$)/i.test(name)) return true;
+    // Tên là một câu VIẾT HOA từ 2 từ trở lên (Photoshop đặt theo nội dung chữ trước khi Rasterize)
+    return /^[A-Z0-9$!?'&.,:]+(\s+[A-Z0-9$!?'&.,:]+)+$/.test(name) && /[A-Z]{3}/.test(name);
   }
 
   function createOcrDataUrl(canvas) {
@@ -2021,6 +2091,9 @@
 
       // Phân loại phục vụ Tab "Kiểm tra Text & Font"
       const textMeta = extractTextMeta(node);
+      if (!textMeta && hasCanvas && !node.vectorFill && !node.vectorMask && isTextSuspectName(label) && proc.canvas.width <= 600 && proc.canvas.height <= 600) {
+        mergedBgSources.push({ file: psdFileName, path: displayPath, hidden: isHidden, canvas: proc.canvas });
+      }
       if (textMeta) {
         psdTextLayers.push({
           id: psdTextLayers.length,
@@ -2049,7 +2122,7 @@
             trimW: ocrInfo.trimW,
             trimH: ocrInfo.trimH,
             ocrSrc: ocrInfo.ocrSrc,
-            nameSuspect: isTextSuspectName(label, displayPath),
+            nameSuspect: !node.vectorFill && !node.vectorMask && isTextSuspectName(label),
             ocrResult: null
           });
         }
@@ -2093,6 +2166,7 @@
       psdVisualNodes = [];
       psdTextLayers = [];
       psdPixelLayers = [];
+      mergedBgSources = [];
       loadedPsdNames = [];
       selectedFontFilter = '';
     }
@@ -2238,7 +2312,7 @@
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, w, h);
           const fp = extractVisualFingerprint(canvas);
-          resolve({ fp, origW: w, origH: h });
+          resolve({ fp, origW: w, origH: h, canvas: (w <= 400 && h <= 400) ? canvas : null });
         } catch (err) {
           resolve(null);
         } finally {
@@ -2284,7 +2358,8 @@
           name: fileName,
           origW: decoded.origW,
           origH: decoded.origH,
-          fp: decoded.fp
+          fp: decoded.fp,
+          canvas: decoded.canvas
         });
       }
       if ((i + 1) % 8 === 0 || i === validEntries.length - 1) {
@@ -2473,7 +2548,7 @@
   function resolveRowStatus(row, threshold, warnThreshold) {
     if (row.manualStatus === 'OK' || row.manualStatus === 'ERR') return row.manualStatus;
     if (row.bestScore >= threshold) return 'OK';
-    if (row.bestScore >= warnThreshold || row.isStateVariant) return 'WARN';
+    if (row.bestScore >= warnThreshold || row.isStateVariant || row.isMergedBg) return 'WARN';
     return 'ERR';
   }
 
@@ -2514,6 +2589,57 @@
       r.selectedCandidateIdx = 0;
       r.bestScore = s1.score;
       r.isStateVariant = true;
+      r.status = resolveRowStatus(r, threshold, warnThreshold);
+    }
+  }
+
+  // Trượt asset (tỷ lệ 1:1) trên layer đã gộp chữ; chỉ tính 40% pixel khớp nhất nên phần bị chữ che được bỏ qua.
+  // Chỉ gợi ý (Gần giống), không tự duyệt OK.
+  function linkMergedBackgrounds(rows, includeHidden, threshold, warnThreshold) {
+    const read = c => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+    const sources = mergedBgSources.filter(s => includeHidden || !s.hidden).map(s => ({ ...s, data: read(s.canvas) }));
+    for (const r of rows) {
+      const c = r.asset.canvas;
+      if (r.status === 'OK' || !c || c.width < 24 || c.height < 16) continue;
+      const A = read(c), aw = c.width, ah = c.height;
+      let best = null;
+      for (const s of sources) {
+        const sw = s.canvas.width, sh = s.canvas.height;
+        const nx = sw - aw + 1, ny = sh - ah + 1;
+        if (nx < 1 || ny < 1 || nx * ny > 4000) continue;
+        for (let oy = 0; oy < ny; oy++) {
+          for (let ox = 0; ox < nx; ox++) {
+            const hist = new Uint32Array(256);
+            let n = 0;
+            for (let y = 0; y < ah; y++) {
+              for (let x = 0; x < aw; x++) {
+                const i = (y * aw + x) * 4;
+                if (A[i + 3] < 64) continue;
+                const j = ((y + oy) * sw + x + ox) * 4;
+                const d = (Math.abs(A[i] - s.data[j]) + Math.abs(A[i + 1] - s.data[j + 1]) + Math.abs(A[i + 2] - s.data[j + 2]) + Math.abs(A[i + 3] - s.data[j + 3])) >> 2;
+                hist[d]++; n++;
+              }
+            }
+            if (n < 200) continue;
+            const keep = Math.floor(n * 0.4);
+            let taken = 0, sum = 0;
+            for (let d = 0; d < 256 && taken < keep; d++) {
+              const k = Math.min(hist[d], keep - taken);
+              taken += k; sum += k * d;
+            }
+            const err = sum / keep;
+            if (!best || err < best.err) best = { err, source: s };
+          }
+        }
+      }
+      if (!best || best.err > 6) continue;
+      const node = psdVisualNodes.find(n => n.file === best.source.file && n.path === best.source.path);
+      if (!node) continue;
+      const s1 = scoreCandidateStage1(r.asset.fp, node.fp, { allowFlip: false, allowRotate: false, smartCore: true, mode: 'visual_color' });
+      r.candidates = [{ node, ...s1 }, ...r.candidates.filter(x => x.node !== node)].slice(0, 5);
+      r.selectedCandidateIdx = 0;
+      r.bestScore = s1.score;
+      r.isMergedBg = true;
       r.status = resolveRowStatus(r, threshold, warnThreshold);
     }
   }
@@ -2760,6 +2886,7 @@
 
     scanResults = results;
     linkStateVariants(scanResults, threshold, warnThreshold);
+    linkMergedBackgrounds(scanResults, includeHidden, threshold, warnThreshold);
     recountMatchedNodes();
     setStatus(false);
     recalcStatsFromResults();
@@ -2983,7 +3110,7 @@
             </div>
             ${bd ? `<div class="text-[9px] text-slate-500 mt-1" title="Hình dáng / Màu sắc / Đường nét">H:${bd.shape} M:${bd.color} N:${bd.edge}</div>` : ''}
           </td>
-          <td class="p-3">${statusBadge}${row.isStateVariant ? '<div class="text-[10px] text-sky-300 mt-1">Đang so với khối PSD của bản normal, màu trạng thái này cần xem bằng mắt</div>' : ''}${manualBtns}</td>
+          <td class="p-3">${statusBadge}${row.isMergedBg ? '<div class="text-[10px] text-sky-300 mt-1">Khớp phần nền của layer PSD đã gộp chữ, cần xem lại bằng mắt</div>' : ''}${row.isStateVariant ? '<div class="text-[10px] text-sky-300 mt-1">Đang so với khối PSD của bản normal, màu trạng thái này cần xem bằng mắt</div>' : ''}${manualBtns}</td>
           <td class="p-3">${psdCell}</td>
           <td class="p-3">
             <input type="text" value="${escHtml(row.note)}" oninput="updateQaNote(${idx}, this.value)" placeholder="Nhập ghi chú QA..." class="w-full bg-slate-950/70 border border-slate-700 focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none">
